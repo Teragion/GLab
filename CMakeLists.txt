@@ -1,0 +1,74 @@
+# AO Lab — real-time AO test bed built on NVIDIA Donut.
+# Root layout follows Donut-Samples/CMakeLists.txt; the app target follows examples/rt_shadows.
+
+cmake_minimum_required(VERSION 3.18)
+
+project(ao_lab)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS ON)
+
+if (MSVC)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_SOURCE_DIR}/bin")
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+set(DONUT_SHADERS_OUTPUT_DIR "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders/framework")
+
+add_subdirectory(external/donut)
+
+# Optional: build the unmodified Donut-Samples Feature Demo against the same Donut,
+# for side-by-side parity checks (stage 0). Needs reference/Donut-Samples to be cloned.
+option(AO_LAB_BUILD_FEATURE_DEMO "Also build Donut-Samples feature_demo for parity checks" OFF)
+if (AO_LAB_BUILD_FEATURE_DEMO AND EXISTS "${CMAKE_SOURCE_DIR}/reference/Donut-Samples/feature_demo/FeatureDemo.cpp")
+    add_executable(feature_demo WIN32 "${CMAKE_SOURCE_DIR}/reference/Donut-Samples/feature_demo/FeatureDemo.cpp")
+    target_link_libraries(feature_demo donut_render donut_app donut_engine)
+    set_target_properties(feature_demo PROPERTIES FOLDER "Reference")
+endif()
+
+# ---------------------------------------------------------------------------
+# AO Lab application
+# ---------------------------------------------------------------------------
+
+include(external/donut/compileshaders.cmake)
+
+set(project ao_lab)
+set(folder "AO Lab")
+
+file(GLOB_RECURSE ao_lab_shaders CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/shaders/*.hlsl"
+    "${CMAKE_SOURCE_DIR}/shaders/*.hlsli"
+    "${CMAKE_SOURCE_DIR}/shaders/*.h")
+file(GLOB_RECURSE ao_lab_sources CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/src/*.cpp"
+    "${CMAKE_SOURCE_DIR}/src/*.h")
+
+donut_compile_shaders(
+    TARGET ${project}_shaders
+    PROJECT_NAME "AO Lab"
+    CONFIG ${CMAKE_SOURCE_DIR}/shaders/shaders.cfg
+    SOURCES ${ao_lab_shaders}
+    FOLDER ${folder}
+    INCLUDES ${CMAKE_SOURCE_DIR}/shaders ${CMAKE_SOURCE_DIR}/external/XeGTAO/Source/Rendering/Shaders
+    DXIL ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders/${project}/dxil
+    SPIRV_DXC ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders/${project}/spirv
+)
+
+add_executable(${project} WIN32 ${ao_lab_sources})
+target_include_directories(${project} PRIVATE
+    "${CMAKE_SOURCE_DIR}/src"
+    "${CMAKE_SOURCE_DIR}/shaders")
+target_link_libraries(${project} donut_render donut_app donut_engine)
+add_dependencies(${project} ${project}_shaders)
+set_target_properties(${project} PROPERTIES FOLDER ${folder})
+source_group(TREE "${CMAKE_SOURCE_DIR}/src" PREFIX "src" FILES ${ao_lab_sources})
+
+if (MSVC)
+    target_compile_options(${project} PRIVATE /W3 /MP)
+    set_property(DIRECTORY ${CMAKE_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT ${project})
+endif()

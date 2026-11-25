@@ -1,0 +1,84 @@
+// AO Lab — common interface for all AO techniques.
+//
+// Every technique writes the unified AO_BentNormal texture (full resolution, RGBA16F):
+//   xyz = world-space bent normal (unit; techniques without bent normals write the G-buffer normal)
+//   w   = cosine-weighted visibility (1 = unoccluded)
+// The lighting pass reads only this texture.
+
+#pragma once
+
+#include <nvrhi/nvrhi.h>
+#include <cstdint>
+#include <memory>
+
+namespace donut::engine
+{
+    class ShaderFactory;
+    class CommonRenderPasses;
+    class PlanarView;
+}
+
+namespace ao_lab
+{
+    enum class AoTechniqueId
+    {
+        None,
+        DonutSsao,
+        XeGTAO,
+        RtxptGTAO,
+        CrytekSsao,
+        HemisphereSsao,
+        Hbao,
+        Ssdo,
+        RtaoReference,
+
+        Count
+    };
+
+    const char* GetAoTechniqueName(AoTechniqueId id);
+
+    // False for techniques that later stages will add; the UI shows them disabled.
+    bool IsAoTechniqueAvailable(AoTechniqueId id);
+
+    struct AoInputs
+    {
+        nvrhi::ITexture* depth = nullptr;            // Donut G-buffer depth (reverse-Z NDC, infinite far plane)
+        nvrhi::ITexture* gbufferNormals = nullptr;   // Donut G-buffer normals (world space, RGBA16_SNORM)
+        nvrhi::ITexture* motionVectors = nullptr;
+        nvrhi::ITexture* directLighting = nullptr;   // SSDO only (stage 6)
+        const donut::engine::PlanarView* view = nullptr;
+        uint32_t frameIndex = 0;
+        float radiusWorld = 0.5f;                    // shared by all techniques
+    };
+
+    // Device-level objects a technique needs to create its passes.
+    struct AoContext
+    {
+        nvrhi::DeviceHandle device;
+        std::shared_ptr<donut::engine::ShaderFactory> shaderFactory;
+        std::shared_ptr<donut::engine::CommonRenderPasses> commonPasses;
+    };
+
+    class IAoTechnique
+    {
+    public:
+        virtual ~IAoTechnique() = default;
+
+        virtual AoTechniqueId GetId() const = 0;
+
+        // outAoBentNormal: RGBA16F UAV, same size as the G-buffer.
+        virtual void Render(nvrhi::ICommandList* commandList, const AoInputs& inputs, nvrhi::ITexture* outAoBentNormal) = 0;
+
+        virtual void DrawUI() = 0;
+
+        virtual void ResetHistory() {}
+
+        // Sets a named parameter (command line `-optA key=value`, later: presets). Returns false for unknown keys.
+        virtual bool SetOption(const char* key, float value) { (void)key; (void)value; return false; }
+
+        // Called when render targets are recreated or shaders are reloaded. Parameters survive; GPU objects are rebuilt lazily.
+        virtual void InvalidateResources() {}
+    };
+
+    std::unique_ptr<IAoTechnique> CreateAoTechnique(AoTechniqueId id, const AoContext& context);
+}

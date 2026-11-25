@@ -1,0 +1,7 @@
+/build/
+/bin/
+/reference/
+/media/glTF-Sample-Assets/
+*.bmp
+.vs/
+/out/
