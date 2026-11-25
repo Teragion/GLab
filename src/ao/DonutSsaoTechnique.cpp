@@ -22,6 +22,15 @@ namespace ao_lab
         m_BoundNormals = nullptr;
     }
 
+    bool DonutSsaoTechnique::CreatePipelines()
+    {
+        auto convert = std::make_unique<AoConvertPass>(m_Context);
+        if (!convert->IsValid())
+            return false;
+        m_Convert = std::move(convert);
+        return true;
+    }
+
     void DonutSsaoTechnique::CreateResources(const AoInputs& inputs)
     {
         const nvrhi::TextureDesc& depthDesc = inputs.depth->getDesc();

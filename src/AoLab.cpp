@@ -68,6 +68,7 @@
 #include "ao/AoTechnique.h"
 #include "debug/AoDebugPass.h"
 #include "lighting/AoLabLightingPass.h"
+#include "hotreload/ShaderHotReload.h"
 
 using namespace donut;
 using namespace donut::math;
@@ -81,7 +82,10 @@ static bool g_PrintSceneGraph = false;
 static bool g_PrintFormats = false;
 static std::string g_AutoScreenshotPath;   // -screenshot <file.bmp>: save the frame (without UI) and exit
 static int g_AutoScreenshotFrames = 120;   // -screenshotFrames <n>: frames to render after the scene has loaded
+static float g_AutoScreenshotSeconds = 0.f; // -screenshotTime <s>: seconds after the scene has loaded (overrides frames)
+static bool g_ScreenshotWithUI = false;     // -screenshotUI: include the ImGui windows in the auto-screenshot
 static std::string g_LogFilePath;          // -log <file>: write log messages to a file instead of message boxes
+static bool g_DisableShaderWatch = false;  // -noShaderWatch: start with the shader file watcher off (Ctrl+R still works)
 static bool g_CameraOverride = false;      // -camera px py pz tx ty tz: first-person camera at p looking at t
 static dm::float3 g_CameraPosition;
 static dm::float3 g_CameraTarget;
@@ -305,6 +309,7 @@ struct UIData
     float                               AoAngleRangeDeg = 90.f;
     float                               AoDiffRange = 0.25f;
     std::vector<std::pair<std::string, float>> AoStartupOptions[2]; // -optA / -optB key=value
+    bool                                RenderUnfocused = true;    // keep rendering (and hot reloading) while an editor has focus
 };
 
 class AoLab : public ApplicationBase
@@ -341,6 +346,9 @@ private:
     std::unique_ptr<AoDebugPass>        m_AoDebugPass;
     bool                                m_AoValid = false;
     int                                 m_FramesSinceLoad = 0;
+    float                               m_SecondsSinceLoad = 0.f;
+    bool                                m_AutoScreenshotTaken = false;
+    std::unique_ptr<ShaderHotReload>    m_ShaderHotReload;
     std::shared_ptr<LightProbeProcessingPass> m_LightProbePass;
     std::unique_ptr<MaterialIDPass>     m_MaterialIDPass;
     std::unique_ptr<PixelReadbackPass>  m_PixelReadbackPass;
@@ -406,6 +414,17 @@ public:
         m_AoContext.device = GetDevice();
         m_AoContext.shaderFactory = m_ShaderFactory;
         m_AoContext.commonPasses = m_CommonPasses;
+
+        // Shader hot reload: re-runs the ShaderMake command CMake exported for this platform and configuration.
+        {
+            const bool vulkan = GetDevice()->getGraphicsAPI() == nvrhi::GraphicsAPI::VULKAN;
+            const std::filesystem::path argsFile = app::GetDirectoryWithExecutable() / "shaders" /
+                (std::string(AO_LAB_SHADER_TARGET) + (vulkan ? "_spirv_" : "_dxil_") + AO_LAB_CONFIG + ".args");
+            m_ShaderHotReload = std::make_unique<ShaderHotReload>(argsFile);
+            m_ShaderHotReload->SetWatchEnabled(!g_DisableShaderWatch);
+            if (!m_ShaderHotReload->IsAvailable())
+                log::warning("%s", m_ShaderHotReload->GetStatus().summary.c_str());
+        }
 
         m_OpaqueDrawStrategy = std::make_shared<InstancedOpaqueDrawStrategy>();
         m_TransparentDrawStrategy = std::make_shared<TransparentDrawStrategy>();
@@ -505,6 +524,13 @@ public:
         }
     }
 
+    // Donut stops rendering when the window loses focus. Keep rendering so shader edits saved from an editor
+    // show up immediately (hot reload runs at the start of RenderScene).
+    virtual bool ShouldRenderUnfocused() override
+    {
+        return m_ui.RenderUnfocused;
+    }
+
     virtual bool KeyboardUpdate(int key, int scancode, int action, int mods) override
     {
 		if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
@@ -522,6 +548,13 @@ public:
         if (key == GLFW_KEY_SPACE && action == GLFW_PRESS)
         {
             m_ui.EnableAnimations = !m_ui.EnableAnimations;
+            return true;
+        }
+
+        if (key == GLFW_KEY_R && action == GLFW_PRESS && (mods & GLFW_MOD_CONTROL))
+        {
+            if (m_ShaderHotReload)
+                m_ShaderHotReload->RequestCompile();
             return true;
         }
 
@@ -581,6 +614,9 @@ public:
 
         if(m_ToneMappingPass)
             m_ToneMappingPass->AdvanceFrame(fElapsedTimeSeconds);
+
+        if (IsSceneLoaded())
+            m_SecondsSinceLoad += fElapsedTimeSeconds;
         
         if (IsSceneLoaded() && m_ui.EnableAnimations)
         {
@@ -647,6 +683,7 @@ public:
         m_WallclockTime = 0.f;
         m_PreviousViewsValid = false;
         m_FramesSinceLoad = 0;
+        m_SecondsSinceLoad = 0.f;
 
         for (auto& technique : m_AoTechniques)
             if (technique)
@@ -926,6 +963,10 @@ public:
 
     virtual void RenderScene(nvrhi::IFramebuffer* framebuffer) override
     {
+        // Shader hot reload: install a finished compile at the start of the frame, before any pass is used.
+        if (m_ShaderHotReload && m_ShaderHotReload->Update())
+            ReloadAppShaders();
+
         int windowWidth, windowHeight;
         GetDeviceManager()->GetWindowDimensions(windowWidth, windowHeight);
         nvrhi::Viewport windowViewport = nvrhi::Viewport(float(windowWidth), float(windowHeight));
@@ -939,10 +980,14 @@ public:
         ++m_FramesSinceLoad;
         if (!g_AutoScreenshotPath.empty())
         {
-            if (m_FramesSinceLoad == g_AutoScreenshotFrames)
-                m_ui.ScreenshotFileName = g_AutoScreenshotPath;
-            else if (m_FramesSinceLoad > g_AutoScreenshotFrames)
+            if (m_AutoScreenshotTaken)
                 glfwSetWindowShouldClose(GetDeviceManager()->GetWindow(), GLFW_TRUE);
+            else if (g_AutoScreenshotSeconds > 0.f ? m_SecondsSinceLoad >= g_AutoScreenshotSeconds
+                                                   : m_FramesSinceLoad >= g_AutoScreenshotFrames)
+            {
+                m_ui.ScreenshotFileName = g_AutoScreenshotPath;
+                m_AutoScreenshotTaken = true;
+            }
         }
         
         {
@@ -1268,7 +1313,7 @@ public:
         m_CommandList->close();
         GetDevice()->executeCommandList(m_CommandList);
 
-        if (!m_ui.ScreenshotFileName.empty())
+        if (!m_ui.ScreenshotFileName.empty() && !g_ScreenshotWithUI) // with -screenshotUI the UI pass saves it
         {
             SaveTextureToFile(GetDevice(), m_CommonPasses.get(), framebufferTexture, nvrhi::ResourceStates::RenderTarget, m_ui.ScreenshotFileName.c_str());
             m_ui.ScreenshotFileName = "";
@@ -1314,6 +1359,50 @@ public:
         std::swap(m_View, m_ViewPrevious);
 
         GetDeviceManager()->SetVsyncEnabled(m_ui.EnableVsync);
+    }
+
+    ShaderHotReload* GetShaderHotReload() const
+    {
+        return m_ShaderHotReload.get();
+    }
+
+    // Rebuilds every pass that uses AO Lab shaders after the hot reload installed new binaries.
+    // Donut's own passes are left alone: hot reload only compiles shaders/shaders.cfg (use "Reload Shaders" for a full rebuild).
+    // Each pass is built anew and swapped in only if valid, so a broken blob never replaces a working pass.
+    void ReloadAppShaders()
+    {
+        GetDevice()->waitForIdle();
+        m_ShaderFactory->ClearCache();
+
+        if (!m_DeferredLightingPass)
+        {
+            // Passes not created yet: CreateRenderPasses() will load the new binaries.
+            m_ShaderHotReload->ReportReload(true);
+            return;
+        }
+
+        std::string failed;
+
+        auto lightingPass = std::make_unique<AoLabLightingPass>(GetDevice(), m_CommonPasses);
+        lightingPass->Init(m_ShaderFactory);
+        if (lightingPass->IsValid())
+            m_DeferredLightingPass = std::move(lightingPass);
+        else
+            failed += " lighting";
+
+        auto debugPass = std::make_unique<AoDebugPass>(m_AoContext);
+        if (debugPass->IsValid())
+            m_AoDebugPass = std::move(debugPass);
+        else
+            failed += " debug";
+
+        for (auto& technique : m_AoTechniques)
+        {
+            if (technique && !technique->CreatePipelines())
+                failed += std::string(" ") + GetAoTechniqueName(technique->GetId());
+        }
+
+        m_ShaderHotReload->ReportReload(failed.empty(), failed);
     }
 
     IAoTechnique* GetAoTechnique(int slot) const
@@ -1381,6 +1470,11 @@ public:
             m_RenderTargets->AoBentNormal[0], m_RenderTargets->AoBentNormal[1], m_RenderTargets->AoBentNormalSplit,
             m_ui.AoSplitPosition * float(m_RenderTargets->GetSize().x));
         return m_RenderTargets->AoBentNormalSplit;
+    }
+
+    std::shared_ptr<CommonRenderPasses> GetCommonPasses() const
+    {
+        return m_CommonPasses;
     }
 
     std::shared_ptr<ShaderFactory> GetShaderFactory()
@@ -1652,6 +1746,86 @@ private:
         ImGui::PopID();
     }
 
+    static ImVec4 ShaderStateColor(ShaderHotReload::State state)
+    {
+        switch (state)
+        {
+        case ShaderHotReload::State::Idle:      return ImVec4(0.5f, 0.9f, 0.5f, 1.f);
+        case ShaderHotReload::State::Compiling: return ImVec4(0.9f, 0.9f, 0.4f, 1.f);
+        case ShaderHotReload::State::Failed:    return ImVec4(1.0f, 0.4f, 0.3f, 1.f);
+        default:                                return ImVec4(0.6f, 0.6f, 0.6f, 1.f);
+        }
+    }
+
+    void BuildShaderReloadSection()
+    {
+        ShaderHotReload* hotReload = m_app->GetShaderHotReload();
+        if (!hotReload)
+            return;
+
+        ImGui::Separator();
+        const ShaderHotReload::Status status = hotReload->GetStatus();
+        ImGui::TextColored(ShaderStateColor(status.state), "Shaders: %s", status.summary.c_str());
+
+        if (!hotReload->IsAvailable())
+            return;
+
+        bool watch = hotReload->IsWatchEnabled();
+        if (ImGui::Checkbox("Watch shaders/", &watch))
+            hotReload->SetWatchEnabled(watch);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", hotReload->GetSourceDirectory().generic_string().c_str());
+        ImGui::SameLine();
+        if (ImGui::Button("Recompile (Ctrl+R)"))
+            hotReload->RequestCompile();
+        ImGui::Checkbox("Render while unfocused", &m_ui.RenderUnfocused);
+    }
+
+    // Pops up while the last hot-reload compile failed; rendering keeps using the previous shaders.
+    void BuildShaderErrorWindow(float fontSize, int width)
+    {
+        ShaderHotReload* hotReload = m_app->GetShaderHotReload();
+        if (!hotReload)
+            return;
+
+        const ShaderHotReload::Status status = hotReload->GetStatus();
+        if (status.state != ShaderHotReload::State::Failed)
+            return;
+
+        ImGui::SetNextWindowPos(ImVec2(float(width) * 0.62f, fontSize * 0.6f), ImGuiCond_Appearing, ImVec2(0.5f, 0.f));
+        ImGui::SetNextWindowSize(ImVec2(fontSize * 45.f, 0.f), ImGuiCond_Appearing);
+        ImGui::Begin("Shader Errors", nullptr, ImGuiWindowFlags_NoCollapse);
+        ImGui::TextColored(ShaderStateColor(status.state), "%s", status.summary.c_str());
+
+        const std::string sourceDir = hotReload->GetSourceDirectory().generic_string() + "/";
+        for (const ShaderDiagnostic& diag : status.diagnostics)
+        {
+            std::string file = diag.file;
+            if (string_utils::starts_with(file, sourceDir))
+                file = file.substr(sourceDir.size());
+
+            ImGui::Separator();
+            ImGui::TextColored(diag.isError ? ImVec4(1.f, 0.45f, 0.35f, 1.f) : ImVec4(1.f, 0.8f, 0.3f, 1.f),
+                "%s(%d,%d): %s", file.c_str(), diag.line, diag.column, diag.isError ? "error" : "warning");
+            ImGui::TextWrapped("%s", diag.message.c_str());
+            if (!diag.context.empty())
+            {
+                ImGui::PushFont(m_FontDroidMono->GetScaledFont());
+                ImGui::TextUnformatted(diag.context.c_str());
+                ImGui::PopFont();
+            }
+        }
+
+        if (ImGui::CollapsingHeader("Compiler output", status.diagnostics.empty() ? ImGuiTreeNodeFlags_DefaultOpen : 0))
+        {
+            ImGui::BeginChild("CompilerOutput", ImVec2(0.f, fontSize * 12.f), true, ImGuiWindowFlags_HorizontalScrollbar);
+            ImGui::TextUnformatted(status.compilerOutput.c_str());
+            ImGui::EndChild();
+        }
+
+        ImGui::End();
+    }
+
     void BuildAoLabWindow(float fontSize, int width, int height)
     {
         ImGui::SetNextWindowPos(ImVec2(float(width) - fontSize * 0.6f, float(height) - fontSize * 0.6f), ImGuiCond_FirstUseEver, ImVec2(1.f, 1.f));
@@ -1719,7 +1893,11 @@ private:
             break;
         }
 
+        BuildShaderReloadSection();
+
         ImGui::End();
+
+        BuildShaderErrorWindow(fontSize, width);
 
         if (m_ui.AoSplitEnabled)
         {
@@ -1737,6 +1915,20 @@ private:
             const ImVec2 sizeB = ImGui::CalcTextSize(nameB);
             drawList->AddRectFilled(ImVec2(x + 4.f, y - 2.f), ImVec2(x + sizeB.x + 14.f, y + sizeB.y + 2.f), IM_COL32(0, 0, 0, 160));
             drawList->AddText(ImVec2(x + 9.f, y), IM_COL32(255, 255, 255, 255), nameB);
+        }
+    }
+
+public:
+    // -screenshotUI: the auto-screenshot is taken after the UI has been drawn.
+    virtual void Render(nvrhi::IFramebuffer* framebuffer) override
+    {
+        ImGui_Renderer::Render(framebuffer);
+
+        if (g_ScreenshotWithUI && !m_ui.ScreenshotFileName.empty())
+        {
+            nvrhi::ITexture* framebufferTexture = framebuffer->getDesc().colorAttachments[0].texture;
+            SaveTextureToFile(GetDevice(), m_app->GetCommonPasses().get(), framebufferTexture, nvrhi::ResourceStates::RenderTarget, m_ui.ScreenshotFileName.c_str());
+            m_ui.ScreenshotFileName = "";
         }
     }
 
@@ -2050,9 +2242,21 @@ bool ProcessCommandLine(int argc, const char* const* argv, DeviceCreationParamet
         {
             g_AutoScreenshotPath = argv[++i];
         }
+        else if (!strcmp(argv[i], "-screenshotUI"))
+        {
+            g_ScreenshotWithUI = true;
+        }
+        else if (!strcmp(argv[i], "-screenshotTime") && i + 1 < argc)
+        {
+            g_AutoScreenshotSeconds = std::stof(argv[++i]);
+        }
         else if (!strcmp(argv[i], "-screenshotFrames") && i + 1 < argc)
         {
             g_AutoScreenshotFrames = std::max(1, std::stoi(argv[++i]));
+        }
+        else if (!strcmp(argv[i], "-noShaderWatch"))
+        {
+            g_DisableShaderWatch = true;
         }
         else if (!strcmp(argv[i], "-log") && i + 1 < argc)
         {

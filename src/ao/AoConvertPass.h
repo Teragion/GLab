@@ -36,6 +36,15 @@ namespace ao_lab
 
         void ResetBindingCache() { m_BindingSets.Clear(); }
 
+        // False if any permutation failed to load (e.g. missing from the shader blob).
+        bool IsValid() const
+        {
+            for (const auto& pipeline : m_Pipeline)
+                if (!pipeline)
+                    return false;
+            return true;
+        }
+
     private:
         AoContext m_Context;
         nvrhi::BufferHandle m_ConstantBuffer;

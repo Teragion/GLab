@@ -62,6 +62,8 @@ namespace ao_lab
 
         void ResetBindingCache() { m_BindingSets.Clear(); }
 
+        bool IsValid() const { return m_DebugPS && m_SplitPipeline; }
+
     private:
         AoContext m_Context;
 

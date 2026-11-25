@@ -26,6 +26,15 @@ namespace ao_lab
 
         void InvalidateResources() override { m_Convert.reset(); }
 
+        bool CreatePipelines() override
+        {
+            auto convert = std::make_unique<AoConvertPass>(m_Context);
+            if (!convert->IsValid())
+                return false;
+            m_Convert = std::move(convert);
+            return true;
+        }
+
     private:
         AoContext m_Context;
         std::unique_ptr<AoConvertPass> m_Convert;

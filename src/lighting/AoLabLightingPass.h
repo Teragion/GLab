@@ -109,5 +109,8 @@ namespace ao_lab
             dm::float2 randomOffset = dm::float2::zero());
 
         void ResetBindingCache();
+
+        // AO Lab: false if the shader failed to load (used by the shader hot reload to keep the previous pass).
+        bool IsValid() const { return m_Pso != nullptr; }
     };
 }

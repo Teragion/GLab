@@ -35,7 +35,7 @@ endif()
 # AO Lab application
 # ---------------------------------------------------------------------------
 
-include(external/donut/compileshaders.cmake)
+include(cmake/compileshaders.cmake)  # copy of Donut's, also exports ShaderMake args for hot reload
 
 set(project ao_lab)
 set(folder "AO Lab")
@@ -48,7 +48,7 @@ file(GLOB_RECURSE ao_lab_sources CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/src/*.cpp"
     "${CMAKE_SOURCE_DIR}/src/*.h")
 
-donut_compile_shaders(
+ao_lab_compile_shaders(
     TARGET ${project}_shaders
     PROJECT_NAME "AO Lab"
     CONFIG ${CMAKE_SOURCE_DIR}/shaders/shaders.cfg
@@ -64,6 +64,8 @@ target_include_directories(${project} PRIVATE
     "${CMAKE_SOURCE_DIR}/src"
     "${CMAKE_SOURCE_DIR}/shaders")
 target_link_libraries(${project} donut_render donut_app donut_engine)
+# Lets the shader hot reload pick bin/shaders/ao_lab_shaders_<platform>_<CONFIG>.args
+target_compile_definitions(${project} PRIVATE AO_LAB_CONFIG="$<CONFIG>" AO_LAB_SHADER_TARGET="${project}_shaders")
 add_dependencies(${project} ${project}_shaders)
 set_target_properties(${project} PROPERTIES FOLDER ${folder})
 source_group(TREE "${CMAKE_SOURCE_DIR}/src" PREFIX "src" FILES ${ao_lab_sources})

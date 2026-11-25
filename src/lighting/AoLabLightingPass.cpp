@@ -109,7 +109,9 @@ void AoLabLightingPass::Init(const std::shared_ptr<engine::ShaderFactory>& shade
         pipelineDesc.CS = CreateComputeShader(*shaderFactory);
         pipelineDesc.bindingLayouts = { m_BindingLayout };
         
-        m_Pso = m_Device->createComputePipeline(pipelineDesc);
+        // AO Lab: leave the pass invalid instead of creating a pipeline without a shader
+        if (pipelineDesc.CS)
+            m_Pso = m_Device->createComputePipeline(pipelineDesc);
     }
 }
 
@@ -130,6 +132,9 @@ void AoLabLightingPass::Render(
     assert(inputs.gbufferSpecular);
     assert(inputs.gbufferEmissive);
     assert(inputs.output);
+
+    if (!m_Pso)
+        return;
 
     commandList->beginMarker("AoLabLighting");
 

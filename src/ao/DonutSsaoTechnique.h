@@ -29,6 +29,9 @@ namespace ao_lab
 
         void InvalidateResources() override;
 
+        // Rebuilds the convert pass (AO Lab shader). SsaoPass uses Donut's framework shaders, which hot reload does not compile.
+        bool CreatePipelines() override;
+
     private:
         void CreateResources(const AoInputs& inputs);
 

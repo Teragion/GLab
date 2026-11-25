@@ -78,6 +78,10 @@ namespace ao_lab
 
         // Called when render targets are recreated or shaders are reloaded. Parameters survive; GPU objects are rebuilt lazily.
         virtual void InvalidateResources() {}
+
+        // Shader hot reload: rebuild pipelines from the current shader binaries. Build the new objects first and swap
+        // them in only if all of them are valid; on failure keep the old ones and return false.
+        virtual bool CreatePipelines() { return true; }
     };
 
     std::unique_ptr<IAoTechnique> CreateAoTechnique(AoTechniqueId id, const AoContext& context);
