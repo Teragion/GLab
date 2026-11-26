@@ -1,0 +1,10 @@
+# Binary assets: never apply line-ending conversion (core.autocrlf would otherwise treat .hdr as text,
+# because RGBE data can contain no NUL bytes, and rewrite 0x0A bytes / the Radiance header on checkout).
+*.hdr binary
+*.exr binary
+*.dds binary
+*.ktx2 binary
+*.png binary
+*.jpg binary
+*.bin binary
+*.ttf binary
