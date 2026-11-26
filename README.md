@@ -11,7 +11,7 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release --target ao_lab --parallel
 ```
 
-CMake applies `cmake/donut-ssao-rgba16f.patch` to the Donut checkout. It changes the two Vulkan directional SSAO output declarations to `rgba16f`; both backends use Donut's `SsaoPass`. The two modified shader files in the submodule working tree are expected.
+The `donut-shader` target manages GLab's Donut shader patches and deploys framework binaries to `bin/shaders/framework/<platform>`. For Vulkan it applies `cmake/donut-shader/patches/ssao-rgba16f.patch` to build-directory copies of the SSAO compute and blur shaders. Both backends use Donut's `SsaoPass`, and the build leaves the submodule clean.
 
 Media: `media/glTF-Sample-Assets` is a sparse clone of KhronosGroup/glTF-Sample-Assets (Sponza, BrainStem, DamagedHelmet, FlightHelmet):
 
@@ -26,9 +26,9 @@ git -C media/glTF-Sample-Assets sparse-checkout set Models/Sponza Models/BrainSt
 
 GLab pins an official Donut commit in `external/donut`. Run the following steps from the GLab root when updating that pin.
 
-1. Inspect `git -C external/donut status --short` and `git -C external/donut diff`. On a configured checkout with only the two SSAO format edits, run `git -C external/donut apply -R ../../cmake/donut-ssao-rgba16f.patch` and confirm the submodule is clean. A clean checkout can go straight to step 2.
+1. Check `git -C external/donut status --short`. If an older GLab build left the two SSAO edits, verify the diff matches the patch and run `git -C external/donut apply -R ../../cmake/donut-shader/patches/ssao-rgba16f.patch` once.
 2. Run `git -C external/donut fetch origin --tags`, then `git -C external/donut switch --detach <tag-or-commit>` and `git -C external/donut submodule update --init --recursive`.
-3. Inspect the directional UAV declarations in `ssao_compute_cs.hlsl` and `ssao_blur_cs.hlsl` against the textures bound by `SsaoPass` and GLab. Keep the patch for any outstanding fix, refreshing its context if needed. Once upstream covers both writes, remove the patch and its CMake application block in the same upgrade.
+3. Inspect the directional UAV declarations in `ssao_compute_cs.hlsl` and `ssao_blur_cs.hlsl` against the textures bound by `SsaoPass` and GLab. Refresh the patch if needed. Once upstream covers both writes, remove the SSAO patch and its registration in `cmake/donut-shader/CMakeLists.txt`.
 4. Configure and build Release using the commands above. Check the compiled framework SPIR-V for both compute and blur (directional `Rgba16f`, scalar `R8`). Compare DX12 and Vulkan captures at the same Sponza camera and frame count with `-techA 1 -optA directional=1 -view 2` for bent normals and `-techA 1 -optA directional=0 -view 1` for scalar visibility.
 5. Commit the new `external/donut` pin in GLab together with any patch and build changes.
 
@@ -111,7 +111,7 @@ Save any file under `shaders/` and the app recompiles and reloads it, usually wi
   (each new pass replaces the old one only if it loaded correctly).
 - On a compile error nothing is installed: rendering continues with the last good shaders and a **Shader Errors** window
   shows file, line, message and the offending source line. Fixing the file recovers automatically.
-- Only `shaders/shaders.cfg` (AO Lab shaders) is hot-reloaded. Donut's own shaders still need **Reload Shaders** after a rebuild.
+- Auto-reload and **Recompile** (Ctrl+R) compile `shaders/shaders.cfg`, which includes AO Lab's AO conversion shader. To update Donut's SSAO compute or blur shader in a running binary-shader build, run `cmake --build build --config Release --target donut-shader` for the active configuration, then click **Reload Shaders**. Static framework shaders require rebuilding and restarting the application.
 - Debug builds compile shaders with `--embedPDB -O0` for source-level debugging in RenderDoc/PIX.
 - The app keeps rendering while unfocused (so edits show up while the editor has focus); toggle in the AO Lab panel.
 

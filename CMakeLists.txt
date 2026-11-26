@@ -18,25 +18,9 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_DEBUG "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_MINSIZEREL "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELWITHDEBINFO "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
-set(DONUT_SHADERS_OUTPUT_DIR "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders/framework")
-
-# Donut's directional SSAO UAVs contain signed world-space directions on both backends.
-find_package(Git REQUIRED)
-set(ssao_patch "${CMAKE_CURRENT_SOURCE_DIR}/cmake/donut-ssao-rgba16f.patch")
-set(donut_dir "${CMAKE_CURRENT_SOURCE_DIR}/external/donut")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ssao_patch}"
-    "${donut_dir}/shaders/passes/ssao_compute_cs.hlsl" "${donut_dir}/shaders/passes/ssao_blur_cs.hlsl")
-execute_process(COMMAND "${GIT_EXECUTABLE}" apply --reverse --check "${ssao_patch}"
-    WORKING_DIRECTORY "${donut_dir}" RESULT_VARIABLE ssao_already_patched ERROR_QUIET)
-if (NOT ssao_already_patched EQUAL 0)
-    execute_process(COMMAND "${GIT_EXECUTABLE}" apply "${ssao_patch}"
-        WORKING_DIRECTORY "${donut_dir}" RESULT_VARIABLE ssao_patch_result ERROR_VARIABLE ssao_patch_error)
-    if (NOT ssao_patch_result EQUAL 0)
-        message(FATAL_ERROR "Cannot apply the Donut SSAO format patch: ${ssao_patch_error}")
-    endif()
-endif()
-
+set(DONUT_SHADERS_OUTPUT_DIR "${CMAKE_CURRENT_BINARY_DIR}/donut-shaders")
 add_subdirectory(external/donut)
+add_subdirectory(cmake/donut-shader)
 
 # Optional: build the unmodified Donut-Samples Feature Demo against the same Donut,
 # for side-by-side parity checks (stage 0). Needs reference/Donut-Samples to be cloned.

@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.18)
+
+foreach(platform IN LISTS platforms)
+    file(GLOB_RECURSE binaries RELATIVE "${upstream}" "${upstream}/${platform}/*.bin")
+    foreach(binary IN LISTS binaries)
+        if(binary IN_LIST overrides)
+            set(source "${patched}")
+        else()
+            set(source "${upstream}")
+        endif()
+        configure_file("${source}/${binary}" "${destination}/${binary}" COPYONLY)
+    endforeach()
+endforeach()
