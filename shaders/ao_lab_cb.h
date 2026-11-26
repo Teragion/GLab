@@ -5,6 +5,7 @@
 #define AO_LAB_CB_H
 
 #include <donut/shaders/view_cb.h>
+#include <donut/shaders/sky_cb.h>
 
 // ---------------------------------------------------------------------------
 // Unified AO output ("AO_BentNormal", RGBA16F, full resolution):
@@ -86,6 +87,32 @@ struct XeGtaoAdapterConstants
     uint    debugMode;          // XEGTAO_DEBUG_*
     uint    debugMip;
     float   debugScale;
+};
+
+// ---------------------------------------------------------------------------
+// Environment probe (shaders/env/*.hlsl)
+// ---------------------------------------------------------------------------
+
+// env_cube_cs.hlsl permutations (SOURCE define)
+#define ENV_SOURCE_PROCEDURAL_SKY    0  // Donut ProceduralSky() (sky.hlsli)
+#define ENV_SOURCE_LATLONG           1  // latlong HDR texture, Donut's latlong convention, rotated about +Y
+
+struct EnvCubeConstants
+{
+    ProceduralSkyShaderParameters sky;
+
+    uint    faceSize;
+    float   texelAngle;         // angular size of a cube texel, for ProceduralSky's light disk antialiasing
+    float   rotationCos;        // environment rotation about +Y (latlong source)
+    float   rotationSin;
+};
+
+struct EnvBackgroundConstants
+{
+    PlanarViewConstants view;
+
+    float   intensity;
+    float3  padding;
 };
 
 #endif // AO_LAB_CB_H

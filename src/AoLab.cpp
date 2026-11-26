@@ -69,6 +69,8 @@
 #include "debug/AoDebugPass.h"
 #include "lighting/AoLabLightingPass.h"
 #include "hotreload/ShaderHotReload.h"
+#include "env/EnvironmentProbe.h"
+#include <unordered_set>
 
 using namespace donut;
 using namespace donut::math;
@@ -85,6 +87,19 @@ static int g_AutoScreenshotFrames = 120;   // -screenshotFrames <n>: frames to r
 static float g_AutoScreenshotSeconds = 0.f; // -screenshotTime <s>: seconds after the scene has loaded (overrides frames)
 static bool g_ScreenshotWithUI = false;     // -screenshotUI: include the ImGui windows in the auto-screenshot
 static std::string g_LogFilePath;          // -log <file>: write log messages to a file instead of message boxes
+static ao_lab::EnvironmentProbe::Settings g_EnvSettings;   // -env <file>, -envRotation <deg>, -envIntensity <x>, -noEnvIbl
+static float g_SunIrradiance = -1.f;       // -sunIrradiance <x> (negative: keep the scene's value)
+struct StartupLight                        // -pointLight / -spotLight
+{
+    int type;                              // LightType_Point / LightType_Spot
+    dm::double3 position;
+    dm::double3 direction;
+    dm::float3 color;
+    float intensity;
+    float innerAngle;
+    float outerAngle;
+};
+static std::vector<StartupLight> g_StartupLights;
 static bool g_DisableShaderWatch = false;  // -noShaderWatch: start with the shader file watcher off (Ctrl+R still works)
 static bool g_CameraOverride = false;      // -camera px py pz tx ty tz: first-person camera at p looking at t
 static dm::float3 g_CameraPosition;
@@ -286,7 +301,7 @@ struct UIData
     bool                                EnableTranslucency = true;
     bool                                EnableMaterialEvents = false;
     bool                                EnableShadows = true;
-    float                               AmbientIntensity = 1.0f;
+    float                               AmbientIntensity = 0.0f;   // AO Lab: 0 by default, the environment probe provides the ambient light
     bool                                EnableLightProbe = true;
     float                               LightProbeDiffuseScale = 1.f;
     float                               LightProbeSpecularScale = 1.f;
@@ -349,6 +364,11 @@ private:
     float                               m_SecondsSinceLoad = 0.f;
     bool                                m_AutoScreenshotTaken = false;
     std::unique_ptr<ShaderHotReload>    m_ShaderHotReload;
+    std::unique_ptr<EnvironmentProbe>   m_EnvProbe;
+    std::vector<std::shared_ptr<Light>> m_ActiveLights;          // scene lights minus the disabled ones, rebuilt per frame
+    std::vector<std::shared_ptr<LightProbe>> m_ActiveLightProbes;
+    std::unordered_set<const Light*>    m_DisabledLights;
+    int                                 m_AddedLightCount = 0;
     std::shared_ptr<LightProbeProcessingPass> m_LightProbePass;
     std::unique_ptr<MaterialIDPass>     m_MaterialIDPass;
     std::unique_ptr<PixelReadbackPass>  m_PixelReadbackPass;
@@ -424,6 +444,15 @@ public:
             m_ShaderHotReload->SetWatchEnabled(!g_DisableShaderWatch);
             if (!m_ShaderHotReload->IsAvailable())
                 log::warning("%s", m_ShaderHotReload->GetStatus().summary.c_str());
+        }
+
+        // Environment lighting (plan §5)
+        m_EnvProbe = std::make_unique<EnvironmentProbe>(GetDevice(), m_ShaderFactory, m_CommonPasses, m_TextureCache);
+        {
+            EnvironmentProbe::Settings& env = m_EnvProbe->GetSettings();
+            env = g_EnvSettings;
+            if (!env.hdrPath.empty())
+                env.source = EnvironmentProbe::Source::HdrFile;
         }
 
         m_OpaqueDrawStrategy = std::make_shared<InstancedOpaqueDrawStrategy>();
@@ -642,6 +671,8 @@ public:
         if (m_ShadowDepthPass) m_ShadowDepthPass->ResetBindingCache();
         m_BindingCache.Clear();
         m_SunLight.reset();
+        m_ActiveLights.clear();
+        m_DisabledLights.clear();
         m_ui.SelectedMaterial = nullptr;
         m_ui.SelectedNode = nullptr;
 
@@ -742,6 +773,12 @@ public:
             m_ui.UseThirdPersonCamera = false;
             m_FirstPersonCamera.LookAt(g_CameraPosition, g_CameraTarget);
         }
+
+        // Command-line lights (-sunIrradiance, -pointLight, -spotLight)
+        if (g_SunIrradiance >= 0.f)
+            m_SunLight->irradiance = g_SunIrradiance;
+        for (const StartupLight& l : g_StartupLights)
+            AddLight(l.type, l.position, l.direction, l.color, l.intensity, l.innerAngle, l.outerAngle);
 
         if (g_PrintSceneGraph)
             PrintSceneGraph(m_Scene->GetSceneGraph()->GetRootNode());
@@ -1043,7 +1080,17 @@ public:
         
         m_AmbientTop = m_ui.AmbientIntensity * m_ui.SkyParams.skyColor * m_ui.SkyParams.brightness;
         m_AmbientBottom = m_ui.AmbientIntensity * m_ui.SkyParams.groundColor * m_ui.SkyParams.brightness;
-        if (m_ui.EnableShadows)
+
+        // AO Lab: lights switched off in the Lights panel are left out of every lighting pass
+        m_ActiveLights.clear();
+        for (const auto& light : m_Scene->GetSceneGraph()->GetLights())
+        {
+            if (IsLightEnabled(light.get()))
+                m_ActiveLights.push_back(light);
+        }
+        const bool sunEnabled = IsLightEnabled(m_SunLight.get());
+
+        if (m_ui.EnableShadows && sunEnabled)
         {
             m_SunLight->shadowMap = m_ShadowMap;
             box3 sceneBounds = m_Scene->GetSceneGraph()->GetRootNode()->GetGlobalBoundingBox();
@@ -1075,8 +1122,17 @@ public:
             m_SunLight->shadowMap = nullptr;
         }
 
-        std::vector<std::shared_ptr<LightProbe>> lightProbes;
-        if (m_ui.EnableLightProbe)
+        // AO Lab: the environment probe (distant environment only) replaces the scene-captured probes while enabled.
+        // The lighting pass requires all probes to share textures, so the two kinds are never mixed.
+        m_EnvProbe->Update(m_CommandList, m_ui.SkyParams, m_SunLight.get());
+
+        std::vector<std::shared_ptr<LightProbe>>& lightProbes = m_ActiveLightProbes;
+        lightProbes.clear();
+        if (std::shared_ptr<LightProbe> environmentProbe = m_EnvProbe->GetLightProbe())
+        {
+            lightProbes.push_back(environmentProbe);
+        }
+        else if (m_ui.EnableLightProbe)
         {
             for (auto probe : m_LightProbes)
             {
@@ -1098,7 +1154,7 @@ public:
 
         if (!m_ui.UseDeferredShading || m_ui.EnableTranslucency)
         {
-            m_ForwardPass->PrepareLights(forwardContext, m_CommandList, m_Scene->GetSceneGraph()->GetLights(), m_AmbientTop, m_AmbientBottom, lightProbes);
+            m_ForwardPass->PrepareLights(forwardContext, m_CommandList, m_ActiveLights, m_AmbientTop, m_AmbientBottom, lightProbes);
         }
 
         if (m_ui.UseDeferredShading)
@@ -1122,8 +1178,8 @@ public:
             deferredInputs.ambientOcclusion = ambientOcclusionTarget;
             deferredInputs.ambientColorTop = m_AmbientTop;
             deferredInputs.ambientColorBottom = m_AmbientBottom;
-            deferredInputs.lights = &m_Scene->GetSceneGraph()->GetLights();
-            deferredInputs.lightProbes = m_ui.EnableLightProbe ? &m_LightProbes : nullptr;
+            deferredInputs.lights = &m_ActiveLights;
+            deferredInputs.lightProbes = &m_ActiveLightProbes;
             deferredInputs.output = m_RenderTargets->HdrColor;
 
             m_DeferredLightingPass->Render(m_CommandList, *m_View, deferredInputs);
@@ -1171,8 +1227,17 @@ public:
             m_PixelReadbackPass->Capture(m_CommandList, m_PickPosition);
         }
 
-        if (m_ui.EnableProceduralSky)
+        if (m_EnvProbe->DrawsBackground())
+        {
+            // HDR environment behind the scene (compute, needs the non-MSAA HdrColor UAV)
+            auto planarView = std::dynamic_pointer_cast<PlanarView>(m_View);
+            if (planarView && m_RenderTargets->GetSampleCount() == 1)
+                m_EnvProbe->RenderBackground(m_CommandList, *planarView, m_RenderTargets->Depth, m_RenderTargets->HdrColor);
+        }
+        else if (m_ui.EnableProceduralSky)
+        {
             m_SkyPass->Render(m_CommandList, *m_View, *m_SunLight, m_ui.SkyParams);
+        }
 
         if (m_ui.EnableTranslucency)
         {
@@ -1368,6 +1433,75 @@ public:
         return m_ShaderHotReload.get();
     }
 
+    EnvironmentProbe* GetEnvironmentProbe() const
+    {
+        return m_EnvProbe.get();
+    }
+
+    // --- Lights panel (plan §5) -------------------------------------------------------------------
+
+    bool IsLightEnabled(const Light* light) const
+    {
+        return light && m_DisabledLights.find(light) == m_DisabledLights.end();
+    }
+
+    void SetLightEnabled(const Light* light, bool enabled)
+    {
+        if (enabled)
+            m_DisabledLights.erase(light);
+        else
+            m_DisabledLights.insert(light);
+    }
+
+    // Camera position and forward direction of the current view (for placing new lights)
+    void GetCameraPose(dm::double3& position, dm::double3& direction) const
+    {
+        position = dm::double3(m_View ? m_View->GetViewOrigin() : dm::float3(0.f, 1.8f, 0.f));
+        direction = dm::double3(m_View ? m_View->GetViewDirection() : dm::float3(1.f, 0.f, 0.f));
+    }
+
+    std::shared_ptr<Light> AddLight(int type, const dm::double3& position, const dm::double3& direction,
+        const dm::float3& color, float intensity, float innerAngle = 30.f, float outerAngle = 45.f)
+    {
+        std::shared_ptr<Light> light;
+        if (type == LightType_Spot)
+        {
+            auto spot = std::make_shared<SpotLight>();
+            spot->intensity = intensity;
+            spot->radius = 0.05f;
+            spot->innerAngle = innerAngle;
+            spot->outerAngle = outerAngle;
+            light = spot;
+        }
+        else
+        {
+            auto point = std::make_shared<PointLight>();
+            point->intensity = intensity;
+            point->radius = 0.05f;
+            light = point;
+        }
+        light->color = color;
+
+        auto node = std::make_shared<SceneGraphNode>();
+        node->SetLeaf(light);
+        m_Scene->GetSceneGraph()->Attach(m_Scene->GetSceneGraph()->GetRootNode(), node);
+        // The name, position and direction live on the node, so set them after attaching
+        light->SetName((type == LightType_Spot ? "Spot " : "Point ") + std::to_string(++m_AddedLightCount));
+        light->SetPosition(position);
+        if (type == LightType_Spot)
+            light->SetDirection(direction);
+        return light;
+    }
+
+    void RemoveLight(const std::shared_ptr<Light>& light)
+    {
+        if (!light || light == m_SunLight)
+            return; // the sun drives the sky and the CSM; disable it instead
+        m_DisabledLights.erase(light.get());
+        if (std::shared_ptr<SceneGraphNode> node = light->GetNodeSharedPtr())
+            m_Scene->GetSceneGraph()->Detach(node);
+    }
+
     // Rebuilds every pass that uses AO Lab shaders after the hot reload installed new binaries.
     // Donut's own passes are left alone: hot reload only compiles shaders/shaders.cfg (use "Reload Shaders" for a full rebuild).
     // Each pass is built anew and swapped in only if valid, so a broken blob never replaces a working pass.
@@ -1403,6 +1537,9 @@ public:
             if (technique && !technique->CreatePipelines())
                 failed += std::string(" ") + GetAoTechniqueName(technique->GetId());
         }
+
+        if (m_EnvProbe && !m_EnvProbe->CreatePipelines())
+            failed += " environment";
 
         m_ShaderHotReload->ReportReload(failed.empty(), failed);
     }
@@ -1685,7 +1822,6 @@ private:
 	std::shared_ptr<app::RegisteredFont> m_FontDroidMono;
 
 	std::unique_ptr<ImGui_Console> m_console;
-    std::shared_ptr<engine::Light> m_SelectedLight;
 
 	UIData& m_ui;
     nvrhi::CommandListHandle m_CommandList;
@@ -1759,6 +1895,101 @@ private:
         }
     }
 
+    static const char* LightTypeName(int type)
+    {
+        switch (type)
+        {
+        case LightType_Directional: return "directional";
+        case LightType_Point:       return "point";
+        case LightType_Spot:        return "spot";
+        default:                    return "?";
+        }
+    }
+
+    // Light list: enable, position, color/intensity/cone (Donut's LightEditor), range, add / remove
+    void BuildLightsSection()
+    {
+        // Copy: adding or removing lights changes the scene graph's list
+        const std::vector<std::shared_ptr<Light>> lights = m_app->GetScene()->GetSceneGraph()->GetLights();
+        std::shared_ptr<Light> toRemove;
+
+        for (size_t i = 0; i < lights.size(); i++)
+        {
+            const std::shared_ptr<Light>& light = lights[i];
+            const int type = light->GetLightType();
+            ImGui::PushID(int(i));
+
+            bool enabled = m_app->IsLightEnabled(light.get());
+            if (ImGui::Checkbox("##enabled", &enabled))
+                m_app->SetLightEnabled(light.get(), enabled);
+            ImGui::SameLine();
+
+            const std::string label = light->GetName() + " (" + LightTypeName(type) + ")";
+            if (ImGui::TreeNode(label.c_str()))
+            {
+                if (type != LightType_Directional)
+                {
+                    dm::double3 position = light->GetPosition();
+                    float p[3] = { float(position.x), float(position.y), float(position.z) };
+                    if (ImGui::DragFloat3("Position", p, 0.02f))
+                        light->SetPosition(dm::double3(p[0], p[1], p[2]));
+                }
+
+                app::LightEditor(*light);
+
+                if (type == LightType_Point || type == LightType_Spot)
+                {
+                    float& range = type == LightType_Point ? static_cast<PointLight&>(*light).range : static_cast<SpotLight&>(*light).range;
+                    ImGui::DragFloat("Range (0 = infinite)", &range, 0.1f, 0.f, 1000.f, "%.1f");
+
+                    if (ImGui::Button("Move to camera"))
+                    {
+                        dm::double3 position, direction;
+                        m_app->GetCameraPose(position, direction);
+                        light->SetPosition(position);
+                        if (type == LightType_Spot)
+                            light->SetDirection(direction);
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button("Remove"))
+                        toRemove = light;
+
+                    bool noShadows = false;
+                    ImGui::BeginDisabled();
+                    ImGui::Checkbox("Cast shadows", &noShadows);
+                    ImGui::EndDisabled();
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                        ImGui::SetTooltip("Donut has no point/spot shadow maps; RT shadow rays may come after stage 5.\n"
+                            "Unshadowed local lights are useful for testing AO micro-shadowing of direct light.");
+                }
+                else
+                {
+                    ImGui::Checkbox("Cast shadows (CSM)", &m_ui.EnableShadows);
+                }
+
+                ImGui::TreePop();
+            }
+            ImGui::PopID();
+        }
+
+        if (toRemove)
+            m_app->RemoveLight(toRemove);
+
+        dm::double3 position, direction;
+        if (ImGui::Button("Add point light"))
+        {
+            m_app->GetCameraPose(position, direction);
+            m_app->AddLight(LightType_Point, position, direction, dm::float3(1.f, 0.85f, 0.7f), 2.f);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Add spot light"))
+        {
+            m_app->GetCameraPose(position, direction);
+            m_app->AddLight(LightType_Spot, position, direction, dm::float3(1.f, 1.f, 1.f), 10.f, 20.f, 30.f);
+        }
+        ImGui::TextDisabled("New lights are placed at the camera. The lighting pass takes up to 16 lights.");
+    }
+
     void BuildShaderReloadSection()
     {
         ShaderHotReload* hotReload = m_app->GetShaderHotReload();
@@ -1830,7 +2061,9 @@ private:
 
     void BuildAoLabWindow(float fontSize, int width, int height)
     {
-        ImGui::SetNextWindowPos(ImVec2(float(width) - fontSize * 0.6f, float(height) - fontSize * 0.6f), ImGuiCond_FirstUseEver, ImVec2(1.f, 1.f));
+        // Top-right, auto-sized but never taller than the window (scrolls instead)
+        ImGui::SetNextWindowPos(ImVec2(float(width) - fontSize * 0.6f, fontSize * 0.6f), ImGuiCond_FirstUseEver, ImVec2(1.f, 0.f));
+        ImGui::SetNextWindowSizeConstraints(ImVec2(0.f, 0.f), ImVec2(FLT_MAX, float(height) - fontSize * 1.2f));
         ImGui::Begin("AO Lab", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
 
         if (!m_ui.UseDeferredShading)
@@ -1896,6 +2129,20 @@ private:
             break;
         default:
             break;
+        }
+
+        ImGui::Separator();
+        if (ImGui::CollapsingHeader("Environment", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            ImGui::PushID("Environment");
+            m_app->GetEnvironmentProbe()->DrawUI();
+            ImGui::PopID();
+        }
+        if (ImGui::CollapsingHeader("Lights", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            ImGui::PushID("Lights");
+            BuildLightsSection();
+            ImGui::PopID();
         }
 
         BuildShaderReloadSection();
@@ -2099,30 +2346,7 @@ protected:
         ImGui::Checkbox("Material Events", &m_ui.EnableMaterialEvents);
         ImGui::Separator();
 
-        const auto& lights = m_app->GetScene()->GetSceneGraph()->GetLights();
-
-        if (!lights.empty() && ImGui::CollapsingHeader("Lights"))
-        {
-            if (ImGui::BeginCombo("Select Light", m_SelectedLight ? m_SelectedLight->GetName().c_str() : "(None)"))
-            {
-                for (const auto& light : lights)
-                {
-                    bool selected = m_SelectedLight == light;
-                    ImGui::Selectable(light->GetName().c_str(), &selected);
-                    if (selected)
-                    {
-                        m_SelectedLight = light;
-                        ImGui::SetItemDefaultFocus();
-                    }
-                }
-                ImGui::EndCombo();
-            }
-
-            if (m_SelectedLight)
-            {
-                app::LightEditor(*m_SelectedLight);
-            }
-        }
+        // AO Lab: light editing moved to the AO Lab panel (Lights section)
 
         ImGui::TextUnformatted("Render Light Probe: ");
         uint32_t probeIndex = 1;
@@ -2262,6 +2486,52 @@ bool ProcessCommandLine(int argc, const char* const* argv, DeviceCreationParamet
         else if (!strcmp(argv[i], "-noShaderWatch"))
         {
             g_DisableShaderWatch = true;
+        }
+        // Environment and lights (plan §5)
+        else if (!strcmp(argv[i], "-env") && i + 1 < argc)
+        {
+            g_EnvSettings.hdrPath = std::filesystem::absolute(argv[++i]).generic_string();
+        }
+        else if (!strcmp(argv[i], "-envRotation") && i + 1 < argc)
+        {
+            g_EnvSettings.rotationDeg = std::stof(argv[++i]);
+        }
+        else if (!strcmp(argv[i], "-envIntensity") && i + 1 < argc)
+        {
+            g_EnvSettings.intensity = std::stof(argv[++i]);
+        }
+        else if (!strcmp(argv[i], "-noEnvIbl"))
+        {
+            g_EnvSettings.enabled = false;
+        }
+        else if (!strcmp(argv[i], "-sunIrradiance") && i + 1 < argc)
+        {
+            g_SunIrradiance = std::stof(argv[++i]);
+        }
+        else if (!strcmp(argv[i], "-pointLight") && i + 7 < argc)
+        {
+            // x y z r g b intensity
+            StartupLight l = {};
+            l.type = LightType_Point;
+            l.position = dm::double3(std::stod(argv[i + 1]), std::stod(argv[i + 2]), std::stod(argv[i + 3]));
+            l.color = dm::float3(std::stof(argv[i + 4]), std::stof(argv[i + 5]), std::stof(argv[i + 6]));
+            l.intensity = std::stof(argv[i + 7]);
+            g_StartupLights.push_back(l);
+            i += 7;
+        }
+        else if (!strcmp(argv[i], "-spotLight") && i + 9 < argc)
+        {
+            // x y z dirX dirY dirZ intensity innerAngle outerAngle (white)
+            StartupLight l = {};
+            l.type = LightType_Spot;
+            l.position = dm::double3(std::stod(argv[i + 1]), std::stod(argv[i + 2]), std::stod(argv[i + 3]));
+            l.direction = dm::double3(std::stod(argv[i + 4]), std::stod(argv[i + 5]), std::stod(argv[i + 6]));
+            l.color = dm::float3(1.f);
+            l.intensity = std::stof(argv[i + 7]);
+            l.innerAngle = std::stof(argv[i + 8]);
+            l.outerAngle = std::stof(argv[i + 9]);
+            g_StartupLights.push_back(l);
+            i += 9;
         }
         else if (!strcmp(argv[i], "-log") && i + 1 < argc)
         {
