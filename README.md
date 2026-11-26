@@ -7,7 +7,7 @@ Done so far: stage 0 (baseline), stage 0.5 (shader hot reload) and stage 1 (AO f
 
 ```powershell
 git submodule update --init --recursive
-cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release --target ao_lab --parallel
 ```
 
