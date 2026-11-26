@@ -78,3 +78,7 @@ bin\ao_lab.exe -camera 9 1.6 -1.2 -4 3.5 1.5 -view 3 -split -optA directional=1 
 
 Donut / Donut-Samples: MIT. XeGTAO: MIT (Intel). Code copied from Donut keeps its original header.
 RTXPT code (later stages, `borrowed/rtxpt/`) is under the NVIDIA RTX SDKs License, not MIT.
+
+<p align="center">
+  <img src="cc.png" />
+</p>
