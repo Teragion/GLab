@@ -1,7 +1,7 @@
 # AO Lab
 
 Real-time AO test bed built on [NVIDIA Donut](https://github.com/NVIDIA-RTX/Donut). The plan is in [AO_LAB_PLAN.md](AO_LAB_PLAN.md).
-Done so far: stage 0 (baseline), stage 0.5 (shader hot reload), stage 1 (AO framework + debug views) and stage 2 (XeGTAO).
+Done so far: stage 0 (baseline), stage 0.5 (shader hot reload), stage 1 (AO framework + debug views), stage 2 (XeGTAO) and stage 3 (environment + local lights).
 
 ## Build
 
@@ -29,6 +29,8 @@ git -C media/glTF-Sample-Assets sparse-checkout set Models/Sponza Models/BrainSt
 | `src/debug/AoDebugPass.*` | Full-screen AO debug views and the A/B split compose pass |
 | `src/lighting/AoLabLightingPass.*` | Copy of Donut's `DeferredLightingPass`; reads visibility from `AO_BentNormal.w` |
 | `src/hotreload/ShaderHotReload.*` | Shader file watcher + runtime ShaderMake + staging install |
+| `src/env/EnvironmentProbe.*`, `shaders/env/` | Environment IBL probe (procedural sky or latlong HDR) and HDR background |
+| `media/env/`, `tools/make_test_env.py`, `tools/fetch_env_maps.py` | Environment maps: a generated synthetic test environment, plus two Poly Haven CC0 HDRIs fetched by the script (not in git, see `media/env/README.md`) |
 | `cmake/compileshaders.cmake` | Copy of Donut's helper; also exports the ShaderMake command for hot reload |
 | `shaders/ao_lab_cb.h` | Constant buffers shared by C++ and HLSL |
 | `shaders/{ao,debug,lighting}/` | HLSL, compiled by ShaderMake to `bin/shaders/ao_lab/{dxil,spirv}` |
@@ -52,6 +54,21 @@ file); there is no XeGTAO submodule.
 - **Ground-truth mode** sets RadiusMultiplier 1, FinalValuePower 1, FalloffRange 0.1, which removes XeGTAO's tuning for
   comparisons against RTAO. XeGTAO's built-in heuristics (small-radius fade, the 0.05 slope fudge) stay on.
 - **Temporal noise** off freezes the noise for deterministic A/B captures.
+
+## Environment and lights
+
+- **Environment IBL** (AO Lab panel, Environment): one global light probe holding only the distant environment (no scene
+  geometry), so local occlusion comes from AO alone. Source: Donut's procedural sky (Settings window parameters; the sun
+  disk is left out by default because the sun is already a directional light) or a latlong `.hdr` / `.exr` (files in
+  `media/env/` or Browse...), with rotation about +Y and intensity. A compute shader writes a 512^2 cube, then Donut's
+  `LightProbeProcessingPass` builds the diffuse map, GGX pre-filtered specular MIPs and BRDF LUT. The probe is regenerated
+  only when the environment changes; intensity never triggers a regeneration. HDR maps can be drawn as the background.
+- The hemisphere ambient (Settings > Ambient Intensity) now defaults to 0; the environment probe provides the ambient light.
+  With Environment IBL off, the Feature Demo scene probes (Render Light Probe buttons) are used instead.
+- **Lights** (AO Lab panel, Lights): enable/disable, position, color, intensity, range, spot cone angles, add point/spot
+  lights at the camera, remove. The sun keeps Donut's CSM shadows; point and spot lights are unshadowed.
+- `aolab_test_env.hdr` (512x256) comes from `python tools/make_test_env.py`: sky gradient, warm window (+X), blue panel (-X)
+  and green strip (+Z), scaled to the level of the procedural sky.
 
 ## Shader hot reload
 
@@ -85,6 +102,10 @@ Save any file under `shaders/` and the app recompiles and reloads it, usually wi
 | `-screenshotUI` | Include the ImGui windows in the auto-screenshot |
 | `-noShaderWatch` | Start with the shader file watcher off (Ctrl+R still works) |
 | `-log <file>` | Write log messages to a file (no message boxes) |
+| `-env <file>`, `-envRotation <deg>`, `-envIntensity <x>`, `-noEnvIbl` | Environment IBL: HDR/EXR source, rotation, intensity; or off |
+| `-sunIrradiance <x>` | Sun irradiance (0 = off, e.g. to look at IBL or local lights only) |
+| `-pointLight x y z r g b intensity` | Add a point light (repeatable) |
+| `-spotLight x y z dx dy dz intensity inner outer` | Add a white spot light; angles in degrees (repeatable) |
 
 Examples (interior Sponza). Donut SSAO directional occlusion vs scalar, bent-normal angle view:
 
