@@ -22,6 +22,16 @@ git -C media/glTF-Sample-Assets sparse-checkout set Models/Sponza Models/BrainSt
 
 `-DAO_LAB_BUILD_FEATURE_DEMO=ON` also builds the unmodified Donut-Samples `feature_demo` (from `reference/Donut-Samples`) for parity checks.
 
+### Upgrading Donut
+
+GLab pins an official Donut commit in `external/donut`. Run the following steps from the GLab root when updating that pin.
+
+1. Inspect `git -C external/donut status --short` and `git -C external/donut diff`. On a configured checkout with only the two SSAO format edits, run `git -C external/donut apply -R ../../cmake/donut-ssao-rgba16f.patch` and confirm the submodule is clean. A clean checkout can go straight to step 2.
+2. Run `git -C external/donut fetch origin --tags`, then `git -C external/donut switch --detach <tag-or-commit>` and `git -C external/donut submodule update --init --recursive`.
+3. Inspect the directional UAV declarations in `ssao_compute_cs.hlsl` and `ssao_blur_cs.hlsl` against the textures bound by `SsaoPass` and GLab. Keep the patch for any outstanding fix, refreshing its context if needed. Once upstream covers both writes, remove the patch and its CMake application block in the same upgrade.
+4. Configure and build Release using the commands above. Check the compiled framework SPIR-V for both compute and blur (directional `Rgba16f`, scalar `R8`). Compare DX12 and Vulkan captures at the same Sponza camera and frame count with `-techA 1 -optA directional=1 -view 2` for bent normals and `-techA 1 -optA directional=0 -view 1` for scalar visibility.
+5. Commit the new `external/donut` pin in GLab together with any patch and build changes.
+
 ## Layout
 
 | Path | Contents |
