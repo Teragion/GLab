@@ -19,6 +19,9 @@ namespace ao_lab
         RefBentNormalError,    // angle(B, B_ref) (needs reference, stage 5)
         GBufferNormal,
         TechniqueDebug,        // IAoTechnique::GetDebugTexture
+        LightingSpecularOcclusion,   // plan §6 terms, written by the lighting pass
+        LightingDiffuseVisibility,
+        LightingMicroShadow,
 
         Count
     };
@@ -52,6 +55,7 @@ namespace ao_lab
             nvrhi::ITexture* aoReference,     // may be null until stage 5
             nvrhi::ITexture* techniqueDebugA, // IAoTechnique::GetDebugTexture of A / B, may be null
             nvrhi::ITexture* techniqueDebugB,
+            nvrhi::ITexture* lightingDebug,   // AoLabLightingPass debug output, may be null
             const Parameters& params);
 
         // out = (x < splitX) ? aoA : aoB

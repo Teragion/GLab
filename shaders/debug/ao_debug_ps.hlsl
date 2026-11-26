@@ -18,6 +18,7 @@ Texture2D<float4> t_AoB : register(t3);
 Texture2D<float4> t_AoRef : register(t4);
 Texture2D<float4> t_TechniqueDebugA : register(t5);
 Texture2D<float4> t_TechniqueDebugB : register(t6);
+Texture2D<float4> t_LightingDebug : register(t7);   // AoLabLightingPass: r = SO, g = diffuse visibility, b = direct kept
 
 static const float c_RadToDeg = 57.29577951;
 
@@ -134,6 +135,18 @@ void main(
     else if (g_Const.mode == AO_DEBUG_GBUFFER_NORMAL)
     {
         color = 0.5 * N + 0.5;
+    }
+    else if (g_Const.mode == AO_DEBUG_LIGHTING_SO)
+    {
+        color = t_LightingDebug[pixel].rrr;
+    }
+    else if (g_Const.mode == AO_DEBUG_LIGHTING_DIFFUSE)
+    {
+        color = saturate(t_LightingDebug[pixel].ggg);
+    }
+    else if (g_Const.mode == AO_DEBUG_LIGHTING_MICROSHADOW)
+    {
+        color = t_LightingDebug[pixel].bbb;
     }
 
     // Colors above are display values. On an sRGB target, linearize them so the hardware encode restores them.

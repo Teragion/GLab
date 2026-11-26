@@ -116,6 +116,7 @@ public:
     nvrhi::TextureHandle TemporalFeedback2;
     nvrhi::TextureHandle AoBentNormal[2];      // unified AO output of technique A / B (RGBA16F)
     nvrhi::TextureHandle AoBentNormalSplit;    // A/B composite fed to the lighting pass in split mode
+    nvrhi::TextureHandle LightingDebug;        // plan §6 terms from the lighting pass (debug views)
 
     nvrhi::HeapHandle Heap;
 
@@ -192,6 +193,8 @@ public:
         AoBentNormal[1] = device->createTexture(desc);
         desc.debugName = "AO_BentNormal_Split";
         AoBentNormalSplit = device->createTexture(desc);
+        desc.debugName = "LightingDebug";
+        LightingDebug = device->createTexture(desc);
 
         if (desc.isVirtual)
         {
@@ -205,7 +208,8 @@ public:
                 LdrColor,
                 AoBentNormal[0],
                 AoBentNormal[1],
-                AoBentNormalSplit
+                AoBentNormalSplit,
+                LightingDebug
             };
 
             for (auto texture : textures)
@@ -323,6 +327,7 @@ struct UIData
     AoDebugView                         AoView = AoDebugView::Lit;
     float                               AoAngleRangeDeg = 90.f;
     float                               AoDiffRange = 0.25f;
+    AoLightingSettings                  Lighting;                  // plan §6 switches
     std::vector<std::pair<std::string, float>> AoStartupOptions[2]; // -optA / -optB key=value
     bool                                RenderUnfocused = true;    // keep rendering (and hot reloading) while an editor has focus
 };
@@ -1181,6 +1186,10 @@ public:
             deferredInputs.lights = &m_ActiveLights;
             deferredInputs.lightProbes = &m_ActiveLightProbes;
             deferredInputs.output = m_RenderTargets->HdrColor;
+            deferredInputs.aoLighting = m_ui.Lighting;
+            const bool lightingDebugView = m_ui.AoView == AoDebugView::LightingSpecularOcclusion
+                || m_ui.AoView == AoDebugView::LightingDiffuseVisibility || m_ui.AoView == AoDebugView::LightingMicroShadow;
+            deferredInputs.lightingDebug = lightingDebugView ? m_RenderTargets->LightingDebug.Get() : nullptr;
 
             m_DeferredLightingPass->Render(m_CommandList, *m_View, deferredInputs);
         }
@@ -1347,6 +1356,7 @@ public:
                 nullptr, // reference: stage 5
                 m_AoTechniques[0] ? m_AoTechniques[0]->GetDebugTexture() : nullptr,
                 (m_ui.AoSplitEnabled && m_AoTechniques[1]) ? m_AoTechniques[1]->GetDebugTexture() : nullptr,
+                m_RenderTargets->LightingDebug,
                 debugParams);
             m_CommandList->endMarker();
         }
@@ -1990,6 +2000,98 @@ private:
         ImGui::TextDisabled("New lights are placed at the camera. The lighting pass takes up to 16 lights.");
     }
 
+    // Plan §6: bent-normal lighting switches (each one independent)
+    void BuildLightingSection()
+    {
+        AoLightingSettings& s = m_ui.Lighting;
+
+        ImGui::SliderFloat("Diffuse: N -> B", &s.bentNormalDiffuse, 0.f, 1.f, "%.2f");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("6.1 Direction for the diffuse probe and hemisphere ambient: normalize(lerp(N, B, t)).\n"
+                "Visibility still multiplies the diffuse term.");
+
+        ImGui::Combo("Specular occlusion", reinterpret_cast<int*>(&s.specularOcclusion),
+            "None\0Multiply visibility (Donut)\0Lagarde (Frostbite)\0Cone intersection (GTSO-style)\0");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("6.2 Lagarde: saturate(pow(NdotV + V, exp2(-16 r - 1)) - 1 + V).\n"
+                "Cone: visible cone (B, cos = sqrt(1 - V)) intersected with the specular cone (R, from roughness),\n"
+                "Oat & Sander 2007 cap intersection, divided by the specular cone's solid angle.");
+        if (s.specularOcclusion == AoLightingSettings::SpecularOcclusion::ConeIntersection)
+            ImGui::Combo("Specular cone", reinterpret_cast<int*>(&s.specularCone),
+                "Simple: max(r, 0.1) * 90 deg\0GGX lobe at half maximum\0");
+
+        ImGui::Combo("Multi-bounce", reinterpret_cast<int*>(&s.multiBounce),
+            "None\0Jimenez 2016 (cubic fit)\0Geometric: V / (1 - albedo (1 - V))\0");
+        ImGui::Checkbox("Specular energy compensation", &s.energyCompensation);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Multi-scattering GGX for the specular IBL (Fdez-Aguera 2019).");
+
+        ImGui::Checkbox("Direct light micro-shadowing (experimental)", &s.microShadow);
+        if (s.microShadow)
+        {
+            ImGui::SliderFloat("Edge softness (deg)", &s.microShadowSoftnessDeg, 0.5f, 45.f, "%.1f");
+            ImGui::SliderFloat("Strength", &s.microShadowStrength, 0.f, 1.f, "%.2f");
+            ImGui::TextDisabled("6.4 Lights outside the visible cone (B, sqrt(1 - V)) are attenuated.");
+        }
+
+        if (ImGui::TreeNode("Material override"))
+        {
+            bool roughness = s.roughnessOverride >= 0.f;
+            if (ImGui::Checkbox("Roughness", &roughness))
+                s.roughnessOverride = roughness ? 0.2f : -1.f;
+            if (roughness)
+            {
+                ImGui::SameLine();
+                ImGui::SliderFloat("##roughness", &s.roughnessOverride, 0.f, 1.f, "%.2f");
+            }
+            bool metalness = s.metalnessOverride >= 0.f;
+            if (ImGui::Checkbox("Metalness", &metalness))
+                s.metalnessOverride = metalness ? 1.f : -1.f;
+            if (metalness)
+            {
+                ImGui::SameLine();
+                ImGui::SliderFloat("##metalness", &s.metalnessOverride, 0.f, 1.f, "%.2f");
+            }
+            ImGui::TextDisabled("Makes specular occlusion visible on any scene.\nMetalness is approximate (base color = max(albedo, F0)).");
+            ImGui::TreePop();
+        }
+
+        if (ImGui::Button("Donut defaults"))
+            s = AoLightingSettings();
+        ImGui::SameLine();
+        if (ImGui::Button("All bent-normal features"))
+        {
+            s.bentNormalDiffuse = 1.f;
+            s.specularOcclusion = AoLightingSettings::SpecularOcclusion::ConeIntersection;
+            s.multiBounce = AoLightingSettings::MultiBounce::Jimenez;
+            s.energyCompensation = true;
+        }
+        ImGui::TextDisabled("Terms: Debug view > Lighting: ... (specular occlusion,\ndiffuse visibility, direct light kept).");
+
+        // Auto-exposure hides global brightness changes; lock it when comparing switches
+        ToneMappingParameters& tm = m_ui.ToneMappingParams;
+        bool locked = tm.minAdaptedLuminance == tm.maxAdaptedLuminance;
+        if (ImGui::Checkbox("Lock exposure", &locked))
+        {
+            const ToneMappingParameters defaults;
+            if (locked)
+                tm.maxAdaptedLuminance = tm.minAdaptedLuminance = 0.1f;
+            else
+            {
+                tm.minAdaptedLuminance = defaults.minAdaptedLuminance;
+                tm.maxAdaptedLuminance = defaults.maxAdaptedLuminance;
+            }
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Pins the adapted luminance so A/B brightness comparisons are not undone by eye adaptation.");
+        if (locked)
+        {
+            ImGui::SameLine();
+            if (ImGui::DragFloat("##adapted", &tm.minAdaptedLuminance, 0.002f, 0.005f, 2.f, "adapted lum. %.3f"))
+                tm.maxAdaptedLuminance = tm.minAdaptedLuminance;
+        }
+    }
+
     void BuildShaderReloadSection()
     {
         ShaderHotReload* hotReload = m_app->GetShaderHotReload();
@@ -2132,6 +2234,12 @@ private:
         }
 
         ImGui::Separator();
+        if (ImGui::CollapsingHeader("Lighting (bent normals)", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            ImGui::PushID("Lighting");
+            BuildLightingSection();
+            ImGui::PopID();
+        }
         if (ImGui::CollapsingHeader("Environment", ImGuiTreeNodeFlags_DefaultOpen))
         {
             ImGui::PushID("Environment");
@@ -2401,6 +2509,25 @@ protected:
     }
 };
 
+// -lit keys: bentDiffuse (0..1), so (0 none, 1 multiply, 2 Lagarde, 3 cone), specCone (0 simple, 1 GGX half-max),
+// multiBounce (0 none, 1 Jimenez, 2 geometric), energy (0/1), microShadow (0/1), microSoftness (deg), microStrength,
+// roughness, metalness (< 0 = no override)
+static bool SetLightingOption(AoLightingSettings& s, const std::string& key, float value)
+{
+    if (key == "bentDiffuse")        s.bentNormalDiffuse = value;
+    else if (key == "so")            s.specularOcclusion = AoLightingSettings::SpecularOcclusion(std::clamp(int(value), 0, 3));
+    else if (key == "specCone")      s.specularCone = AoLightingSettings::SpecularCone(std::clamp(int(value), 0, 1));
+    else if (key == "multiBounce")   s.multiBounce = AoLightingSettings::MultiBounce(std::clamp(int(value), 0, 2));
+    else if (key == "energy")        s.energyCompensation = value != 0.f;
+    else if (key == "microShadow")   s.microShadow = value != 0.f;
+    else if (key == "microSoftness") s.microShadowSoftnessDeg = value;
+    else if (key == "microStrength") s.microShadowStrength = value;
+    else if (key == "roughness")     s.roughnessOverride = value;
+    else if (key == "metalness")     s.metalnessOverride = value;
+    else return false;
+    return true;
+}
+
 bool ProcessCommandLine(int argc, const char* const* argv, DeviceCreationParameters& deviceParams, std::string& sceneName, UIData& ui)
 {
     for (int i = 1; i < argc; i++)
@@ -2446,6 +2573,19 @@ bool ProcessCommandLine(int argc, const char* const* argv, DeviceCreationParamet
         else if (!strcmp(argv[i], "-split"))
         {
             ui.AoSplitEnabled = true;
+        }
+        else if (!strcmp(argv[i], "-fixedExposure") && i + 1 < argc)
+        {
+            // Pin the adapted luminance (auto-exposure off) for brightness comparisons
+            ui.ToneMappingParams.minAdaptedLuminance = ui.ToneMappingParams.maxAdaptedLuminance = std::stof(argv[++i]);
+        }
+        else if (!strcmp(argv[i], "-lit") && i + 1 < argc)
+        {
+            // Plan §6 switches: key=value
+            const std::string option = argv[++i];
+            const size_t eq = option.find('=');
+            if (eq == std::string::npos || !SetLightingOption(ui.Lighting, option.substr(0, eq), std::stof(option.substr(eq + 1))))
+                log::warning("Ignoring -lit '%s'", option.c_str());
         }
         else if ((!strcmp(argv[i], "-optA") || !strcmp(argv[i], "-optB")) && i + 1 < argc)
         {

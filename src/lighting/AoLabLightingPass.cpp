@@ -37,6 +37,9 @@
 
 using namespace donut::math;
 #include <donut/shaders/deferred_lighting_cb.h>
+#include "ao_lab_cb.h"     // AO Lab: AoLightingConstants
+#include <nvrhi/utils.h>
+#include <algorithm>
 
 using namespace donut::engine;
 using namespace donut::render;
@@ -78,12 +81,27 @@ void AoLabLightingPass::Init(const std::shared_ptr<engine::ShaderFactory>& shade
     constantBufferDesc.isVolatile = true;
     constantBufferDesc.maxVersions = c_MaxRenderPassConstantBufferVersions;
     m_DeferredLightingCB = m_Device->createBuffer(constantBufferDesc);
+
+    // AO Lab: plan §6 switches
+    m_AoLightingCB = m_Device->createBuffer(nvrhi::utils::CreateVolatileConstantBufferDesc(
+        sizeof(AoLightingConstants), "AoLightingConstants", c_MaxRenderPassConstantBufferVersions));
+
+    // Bound to u1 when the caller provides no lighting debug texture (never written then)
+    nvrhi::TextureDesc dummyDesc;
+    dummyDesc.width = dummyDesc.height = 1;
+    dummyDesc.format = nvrhi::Format::RGBA16_FLOAT;
+    dummyDesc.isUAV = true;
+    dummyDesc.initialState = nvrhi::ResourceStates::UnorderedAccess;
+    dummyDesc.keepInitialState = true;
+    dummyDesc.debugName = "AoLabLighting/DummyDebug";
+    m_DummyDebugTexture = m_Device->createTexture(dummyDesc);
     
     {
         nvrhi::BindingLayoutDesc layoutDesc;
         layoutDesc.visibility = nvrhi::ShaderType::Compute;
         layoutDesc.bindings = {
             nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+            nvrhi::BindingLayoutItem::VolatileConstantBuffer(1),   // AO Lab
             nvrhi::BindingLayoutItem::Texture_SRV(0),
             nvrhi::BindingLayoutItem::Texture_SRV(1),
             nvrhi::BindingLayoutItem::Texture_SRV(2),
@@ -98,6 +116,7 @@ void AoLabLightingPass::Init(const std::shared_ptr<engine::ShaderFactory>& shade
             nvrhi::BindingLayoutItem::Texture_SRV(16),
             nvrhi::BindingLayoutItem::Texture_SRV(17),
             nvrhi::BindingLayoutItem::Texture_UAV(0),
+            nvrhi::BindingLayoutItem::Texture_UAV(1),             // AO Lab: lighting debug
             nvrhi::BindingLayoutItem::Sampler(0),
             nvrhi::BindingLayoutItem::Sampler(1),
             nvrhi::BindingLayoutItem::Sampler(2),
@@ -275,6 +294,10 @@ void AoLabLightingPass::Render(
             nvrhi::BindingSetItem::Texture_SRV(16, inputs.shadowChannels ? inputs.shadowChannels : m_CommonPasses->m_BlackTexture.Get()),
             nvrhi::BindingSetItem::Texture_SRV(17, inputs.ambientOcclusion ? inputs.ambientOcclusion : m_CommonPasses->m_WhiteTexture.Get(), nvrhi::Format::UNKNOWN, viewSubresources),
             nvrhi::BindingSetItem::Texture_UAV(0, inputs.output, nvrhi::Format::UNKNOWN, viewSubresources),
+            nvrhi::BindingSetItem::ConstantBuffer(1, m_AoLightingCB),
+            inputs.lightingDebug
+                ? nvrhi::BindingSetItem::Texture_UAV(1, inputs.lightingDebug, nvrhi::Format::UNKNOWN, viewSubresources)
+                : nvrhi::BindingSetItem::Texture_UAV(1, m_DummyDebugTexture),
             nvrhi::BindingSetItem::Sampler(0, m_ShadowSampler),
             nvrhi::BindingSetItem::Sampler(1, m_ShadowSamplerComparison),
             nvrhi::BindingSetItem::Sampler(2, m_CommonPasses->m_LinearWrapSampler),
@@ -285,6 +308,22 @@ void AoLabLightingPass::Render(
     
         view->FillPlanarViewConstants(deferredConstants.view);
         commandList->writeBuffer(m_DeferredLightingCB, &deferredConstants, sizeof(deferredConstants));
+
+        // AO Lab: plan §6 switches
+        const AoLightingSettings& ao = inputs.aoLighting;
+        AoLightingConstants aoConstants = {};
+        aoConstants.bentNormalDiffuse = std::clamp(ao.bentNormalDiffuse, 0.f, 1.f);
+        aoConstants.specularOcclusionMode = uint32_t(ao.specularOcclusion);
+        aoConstants.specularConeMode = uint32_t(ao.specularCone);
+        aoConstants.multiBounceMode = uint32_t(ao.multiBounce);
+        aoConstants.energyCompensation = ao.energyCompensation ? 1u : 0u;
+        aoConstants.microShadowMode = ao.microShadow ? AO_MICROSHADOW_CONE : AO_MICROSHADOW_OFF;
+        aoConstants.microShadowSoftness = radians(std::max(ao.microShadowSoftnessDeg, 0.1f));
+        aoConstants.microShadowStrength = std::clamp(ao.microShadowStrength, 0.f, 1.f);
+        aoConstants.roughnessOverride = ao.roughnessOverride;
+        aoConstants.metalnessOverride = ao.metalnessOverride;
+        aoConstants.writeDebug = inputs.lightingDebug ? 1u : 0u;
+        commandList->writeBuffer(m_AoLightingCB, &aoConstants, sizeof(aoConstants));
 
         nvrhi::ComputeState state;
         state.pipeline = m_Pso;

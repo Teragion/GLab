@@ -26,6 +26,9 @@ namespace ao_lab
         case AoDebugView::RefBentNormalError: return "Bent normal error vs reference";
         case AoDebugView::GBufferNormal:      return "G-buffer normal";
         case AoDebugView::TechniqueDebug:     return "Technique debug output";
+        case AoDebugView::LightingSpecularOcclusion: return "Lighting: specular occlusion";
+        case AoDebugView::LightingDiffuseVisibility: return "Lighting: diffuse visibility (multi-bounce)";
+        case AoDebugView::LightingMicroShadow:       return "Lighting: direct light kept (micro-shadow)";
         default:                              return "?";
         }
     }
@@ -47,6 +50,9 @@ namespace ao_lab
         case AoDebugView::RefBentNormalError: return AO_DEBUG_REF_BENT_ERROR;
         case AoDebugView::GBufferNormal:      return AO_DEBUG_GBUFFER_NORMAL;
         case AoDebugView::TechniqueDebug:     return AO_DEBUG_TECHNIQUE;
+        case AoDebugView::LightingSpecularOcclusion: return AO_DEBUG_LIGHTING_SO;
+        case AoDebugView::LightingDiffuseVisibility: return AO_DEBUG_LIGHTING_DIFFUSE;
+        case AoDebugView::LightingMicroShadow:       return AO_DEBUG_LIGHTING_MICROSHADOW;
         default:                              return 0;
         }
     }
@@ -73,6 +79,7 @@ namespace ao_lab
             nvrhi::BindingLayoutItem::Texture_SRV(4),
             nvrhi::BindingLayoutItem::Texture_SRV(5),
             nvrhi::BindingLayoutItem::Texture_SRV(6),
+            nvrhi::BindingLayoutItem::Texture_SRV(7),
         };
         m_DebugLayout = device->createBindingLayout(debugLayout);
 
@@ -111,6 +118,7 @@ namespace ao_lab
         nvrhi::ITexture* aoReference,
         nvrhi::ITexture* techniqueDebugA,
         nvrhi::ITexture* techniqueDebugB,
+        nvrhi::ITexture* lightingDebug,
         const Parameters& params)
     {
         if (!m_DebugPS || params.view == AoDebugView::Lit)
@@ -144,6 +152,7 @@ namespace ao_lab
             nvrhi::BindingSetItem::Texture_SRV(4, aoReference ? aoReference : black),
             nvrhi::BindingSetItem::Texture_SRV(5, techniqueDebugA ? techniqueDebugA : black),
             nvrhi::BindingSetItem::Texture_SRV(6, techniqueDebugB ? techniqueDebugB : black),
+            nvrhi::BindingSetItem::Texture_SRV(7, lightingDebug ? lightingDebug : black),
         };
         nvrhi::BindingSetHandle bindingSet = m_BindingSets.GetOrCreateBindingSet(bindingSetDesc, m_DebugLayout);
 

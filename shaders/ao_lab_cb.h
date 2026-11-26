@@ -115,4 +115,47 @@ struct EnvBackgroundConstants
     float3  padding;
 };
 
+// ---------------------------------------------------------------------------
+// Bent-normal lighting (plan §6), AoLabLightingPass register b1
+// ---------------------------------------------------------------------------
+
+#define AO_SO_NONE                   0  // specular IBL not occluded
+#define AO_SO_MULTIPLY               1  // specular * visibility (Donut original, RTXPT Intro)
+#define AO_SO_LAGARDE                2  // Lagarde & de Rousiers 2014 (Frostbite) approximation
+#define AO_SO_CONE                   3  // GTSO-style: visible cone (B, cos = sqrt(1 - V)) vs specular cone (R, roughness)
+
+#define AO_SPEC_CONE_SIMPLE          0  // half-angle = max(roughness, 0.1) * pi / 2 (heuristic)
+#define AO_SPEC_CONE_GGX_HALF_MAX    1  // 2 * atan(0.6436 * a), a = roughness^2: GGX lobe at half maximum
+
+#define AO_MULTIBOUNCE_NONE          0
+#define AO_MULTIBOUNCE_JIMENEZ       1  // Jimenez et al. 2016 cubic fit
+#define AO_MULTIBOUNCE_GEOMETRIC     2  // ao / (1 - albedo * (1 - ao)) (RTXPT Intro)
+
+#define AO_MICROSHADOW_OFF           0
+#define AO_MICROSHADOW_CONE          1  // attenuate direct light whose direction leaves the visible cone (experimental)
+
+struct AoLightingConstants
+{
+    float   bentNormalDiffuse;      // diffuse / ambient lookup direction: normalize(lerp(N, B, t))
+    uint    specularOcclusionMode;  // AO_SO_*
+    uint    specularConeMode;       // AO_SPEC_CONE_*
+    uint    multiBounceMode;        // AO_MULTIBOUNCE_*
+
+    uint    energyCompensation;     // multi-scattering specular energy compensation (Fdez-Aguera 2019)
+    uint    microShadowMode;        // AO_MICROSHADOW_*
+    float   microShadowSoftness;    // radians, half-width of the smooth transition around the cone edge
+    float   microShadowStrength;    // 0..1
+
+    float   roughnessOverride;      // < 0: off
+    float   metalnessOverride;      // < 0: off (approximate: base color = max(diffuseAlbedo, F0))
+    uint    writeDebug;             // 1: write the lighting debug texture
+    uint    padding;
+};
+
+// Lighting debug texture channels (RGBA16F): r = specular occlusion, g = diffuse visibility after multi-bounce
+// (luminance), b = fraction of direct light kept by micro-shadowing
+#define AO_DEBUG_LIGHTING_SO         9
+#define AO_DEBUG_LIGHTING_DIFFUSE    10
+#define AO_DEBUG_LIGHTING_MICROSHADOW 11
+
 #endif // AO_LAB_CB_H

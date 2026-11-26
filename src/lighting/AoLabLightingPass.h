@@ -50,7 +50,25 @@ namespace donut::render
 
 namespace ao_lab
 {
-    
+    // Plan §6 switches (bent-normal lighting). Defaults reproduce Donut's original deferred lighting.
+    struct AoLightingSettings
+    {
+        enum class SpecularOcclusion : int { None = 0, MultiplyVisibility = 1, Lagarde = 2, ConeIntersection = 3 };
+        enum class SpecularCone : int { Simple = 0, GgxHalfMax = 1 };
+        enum class MultiBounce : int { None = 0, Jimenez = 1, Geometric = 2 };
+
+        float bentNormalDiffuse = 0.f;                      // 6.1: 0 = N, 1 = B
+        SpecularOcclusion specularOcclusion = SpecularOcclusion::MultiplyVisibility;   // 6.2
+        SpecularCone specularCone = SpecularCone::GgxHalfMax;
+        MultiBounce multiBounce = MultiBounce::None;        // 6.3
+        bool energyCompensation = false;                    // 6.3 (optional): multi-scattering specular
+        bool microShadow = false;                           // 6.4 (experimental)
+        float microShadowSoftnessDeg = 10.f;
+        float microShadowStrength = 1.f;
+        float roughnessOverride = -1.f;                     // < 0: off
+        float metalnessOverride = -1.f;                     // < 0: off
+    };
+
     class AoLabLightingPass
     {
     private:
@@ -60,6 +78,8 @@ namespace ao_lab
         nvrhi::SamplerHandle m_ShadowSampler;
         nvrhi::SamplerHandle m_ShadowSamplerComparison;
         nvrhi::BufferHandle m_DeferredLightingCB;
+        nvrhi::BufferHandle m_AoLightingCB;     // AO Lab: AoLightingConstants (b1)
+        nvrhi::TextureHandle m_DummyDebugTexture;
         nvrhi::ComputePipelineHandle m_Pso;
 
         nvrhi::BindingLayoutHandle m_BindingLayout;
@@ -91,6 +111,10 @@ namespace ao_lab
 
             dm::float3 ambientColorTop = 0.f;
             dm::float3 ambientColorBottom = 0.f;
+
+            // AO Lab
+            AoLightingSettings aoLighting;
+            nvrhi::ITexture* lightingDebug = nullptr;   // RGBA16F UAV: SO, diffuse visibility, micro-shadow kept (null = off)
 
             // Fills the GBuffer-related textures (depth, normals, etc.) from the provided structure.
             void SetGBuffer(const donut::render::GBufferRenderTargets& targets);
