@@ -1,7 +1,7 @@
 # AO Lab
 
 Real-time AO test bed built on [NVIDIA Donut](https://github.com/NVIDIA-RTX/Donut). The plan is in [AO_LAB_PLAN.md](AO_LAB_PLAN.md).
-Done so far: stage 0 (baseline), stage 0.5 (shader hot reload), stage 1 (AO framework + debug views), stage 2 (XeGTAO) and stage 3 (environment + local lights).
+Done so far: stage 0 (baseline), stage 0.5 (shader hot reload), stage 1 (AO framework + debug views), stage 2 (XeGTAO), stage 3 (environment + local lights) and stage 4 (bent-normal lighting).
 
 ## Build
 
@@ -27,7 +27,7 @@ git -C media/glTF-Sample-Assets sparse-checkout set Models/Sponza Models/BrainSt
 | `src/AoLab.cpp` | App, derived from Donut-Samples `feature_demo/FeatureDemo.cpp` |
 | `src/ao/` | `IAoTechnique` interface, `None`, `Donut SSAO` wrapper, `XeGtaoTechnique`, `AoConvertPass` |
 | `src/debug/AoDebugPass.*` | Full-screen AO debug views and the A/B split compose pass |
-| `src/lighting/AoLabLightingPass.*` | Copy of Donut's `DeferredLightingPass`; reads visibility from `AO_BentNormal.w` |
+| `src/lighting/AoLabLightingPass.*`, `shaders/lighting/` | Copy of Donut's `DeferredLightingPass` reading `AO_BentNormal`; bent-normal lighting switches (`ao_lighting.hlsli`) |
 | `src/hotreload/ShaderHotReload.*` | Shader file watcher + runtime ShaderMake + staging install |
 | `src/env/EnvironmentProbe.*`, `shaders/env/` | Environment IBL probe (procedural sky or latlong HDR) and HDR background |
 | `media/env/`, `tools/make_test_env.py`, `tools/fetch_env_maps.py` | Environment maps: a generated synthetic test environment, plus two Poly Haven CC0 HDRIs fetched by the script (not in git, see `media/env/README.md`) |
@@ -54,6 +54,23 @@ file); there is no XeGTAO submodule.
 - **Ground-truth mode** sets RadiusMultiplier 1, FinalValuePower 1, FalloffRange 0.1, which removes XeGTAO's tuning for
   comparisons against RTAO. XeGTAO's built-in heuristics (small-radius fade, the 0.05 slope fudge) stay on.
 - **Temporal noise** off freezes the noise for deterministic A/B captures.
+
+## Bent-normal lighting (AO Lab panel, Lighting)
+
+Every switch is independent; the defaults reproduce Donut's original deferred lighting (N, specular * V, no multi-bounce).
+
+- **Diffuse N -> B**: the diffuse probe and hemisphere ambient are looked up along `normalize(lerp(N, B, t))`.
+- **Specular occlusion**: None / multiply V (Donut) / Lagarde (Frostbite) / cone intersection. The cone mode
+  intersects the visible cone (axis B, `cos = sqrt(1 - V)`) with a specular cone (axis R, from roughness: simple or
+  GGX half-maximum) using Oat & Sander's cap intersection.
+- **Multi-bounce**: Jimenez 2016 cubic fit or `V / (1 - albedo (1 - V))`. **Specular energy compensation**:
+  multi-scattering GGX (Fdez-Aguera 2019).
+- **Direct light micro-shadowing** (experimental): direct light outside the visible cone is attenuated.
+- **Material override**: global roughness / metalness, to see specular occlusion on any scene.
+- **Lock exposure**: auto-exposure otherwise hides global brightness differences between switches.
+- Debug views 9-11 show the terms: specular occlusion, diffuse visibility after multi-bounce, direct light kept.
+- Known limitation: with narrow (low-roughness) lobes, cone-intersection SO and micro-shadowing are nearly binary at
+  grazing angles. `cos = sqrt(1 - V)` makes the cone shrink quickly as V drops just below 1.
 
 ## Environment and lights
 
@@ -95,7 +112,7 @@ Save any file under `shaders/` and the app recompiles and reloads it, usually wi
 | `-techA <n>`, `-techB <n>` | Technique id: 0 None, 1 Donut SSAO, 2 XeGTAO (others: later stages) |
 | `-optA key=value`, `-optB key=value` | Technique option. Donut SSAO: `amount`, `surfaceBias`, `powerExponent`, `backgroundViewDepth`, `directional` (0/1), `bentNormalK`. XeGTAO: `quality` (0-3), `denoisePasses` (0-3), `radiusMultiplier`, `falloffRange`, `sampleDistributionPower`, `thinOccluderCompensation`, `finalValuePower`, `depthMipSamplingOffset`, `depthMipSource` (0 XeGTAO, 1 farthest, 2 nearest), `fp32`, `temporalNoise`, `preset` (0 defaults, 1 ground truth), `debug` (1 reconstruction, 2 normals, 3 view normal, 4 depth MIP, 5 edges), `debugScale`, `debugMip` |
 | `-split` | A/B split screen |
-| `-view <n>` | Debug view: 0 lit, 1 visibility, 2 bent normal, 3 bent-vs-N angle, 4 visible cone half-angle, 7 G-buffer normal, 8 technique debug output (5/6 need the stage 5 reference) |
+| `-view <n>` | Debug view: 0 lit, 1 visibility, 2 bent normal, 3 bent-vs-N angle, 4 visible cone half-angle, 7 G-buffer normal, 8 technique debug output, 9 lighting: specular occlusion, 10 lighting: diffuse visibility, 11 lighting: direct light kept (5/6 need the stage 5 reference) |
 | `-radius <m>` | Shared world-space AO radius |
 | `-camera px py pz tx ty tz` | First-person camera at p looking at t |
 | `-screenshot <file.bmp>` | Save the frame (no UI) after `-screenshotFrames <n>` frames (default 120) or `-screenshotTime <s>` seconds, then exit |
@@ -104,6 +121,8 @@ Save any file under `shaders/` and the app recompiles and reloads it, usually wi
 | `-log <file>` | Write log messages to a file (no message boxes) |
 | `-env <file>`, `-envRotation <deg>`, `-envIntensity <x>`, `-noEnvIbl` | Environment IBL: HDR/EXR source, rotation, intensity; or off |
 | `-sunIrradiance <x>` | Sun irradiance (0 = off, e.g. to look at IBL or local lights only) |
+| `-lit key=value` | Lighting switches: `bentDiffuse` (0..1), `so` (0 none, 1 multiply, 2 Lagarde, 3 cone), `specCone` (0 simple, 1 GGX), `multiBounce` (0 none, 1 Jimenez, 2 geometric), `energy`, `microShadow`, `microSoftness` (deg), `microStrength`, `roughness`, `metalness` (< 0 = no override) |
+| `-fixedExposure <lum>` | Lock the adapted luminance (auto-exposure off) for brightness comparisons |
 | `-pointLight x y z r g b intensity` | Add a point light (repeatable) |
 | `-spotLight x y z dx dy dz intensity inner outer` | Add a white spot light; angles in degrees (repeatable) |
 
