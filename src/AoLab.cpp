@@ -1280,6 +1280,8 @@ public:
                 m_RenderTargets->AoBentNormal[0],
                 m_ui.AoSplitEnabled ? m_RenderTargets->AoBentNormal[1].Get() : nullptr,
                 nullptr, // reference: stage 5
+                m_AoTechniques[0] ? m_AoTechniques[0]->GetDebugTexture() : nullptr,
+                (m_ui.AoSplitEnabled && m_AoTechniques[1]) ? m_AoTechniques[1]->GetDebugTexture() : nullptr,
                 debugParams);
             m_CommandList->endMarker();
         }
@@ -1888,6 +1890,9 @@ private:
             break;
         case AoDebugView::GBufferNormal:
             ImGui::TextDisabled("RGB = 0.5 * N + 0.5 (world space).");
+            break;
+        case AoDebugView::TechniqueDebug:
+            ImGui::TextDisabled("Pick an output in the technique's debug settings\n(XeGTAO: Convention checks). Checker = none.");
             break;
         default:
             break;

@@ -82,6 +82,9 @@ namespace ao_lab
         // Shader hot reload: rebuild pipelines from the current shader binaries. Build the new objects first and swap
         // them in only if all of them are valid; on failure keep the old ones and return false.
         virtual bool CreatePipelines() { return true; }
+
+        // Optional technique-specific debug image (RGB display values, G-buffer size), shown by the "Technique debug" view.
+        virtual nvrhi::ITexture* GetDebugTexture() const { return nullptr; }
     };
 
     std::unique_ptr<IAoTechnique> CreateAoTechnique(AoTechniqueId id, const AoContext& context);

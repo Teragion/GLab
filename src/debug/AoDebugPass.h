@@ -18,6 +18,7 @@ namespace ao_lab
         RefVisibilityDiff,     // visibility - visibility_ref (needs reference, stage 5)
         RefBentNormalError,    // angle(B, B_ref) (needs reference, stage 5)
         GBufferNormal,
+        TechniqueDebug,        // IAoTechnique::GetDebugTexture
 
         Count
     };
@@ -49,6 +50,8 @@ namespace ao_lab
             nvrhi::ITexture* aoA,
             nvrhi::ITexture* aoB,             // may be null when split is off
             nvrhi::ITexture* aoReference,     // may be null until stage 5
+            nvrhi::ITexture* techniqueDebugA, // IAoTechnique::GetDebugTexture of A / B, may be null
+            nvrhi::ITexture* techniqueDebugB,
             const Parameters& params);
 
         // out = (x < splitX) ? aoA : aoB

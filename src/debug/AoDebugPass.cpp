@@ -25,6 +25,7 @@ namespace ao_lab
         case AoDebugView::RefVisibilityDiff:  return "Visibility - reference";
         case AoDebugView::RefBentNormalError: return "Bent normal error vs reference";
         case AoDebugView::GBufferNormal:      return "G-buffer normal";
+        case AoDebugView::TechniqueDebug:     return "Technique debug output";
         default:                              return "?";
         }
     }
@@ -45,6 +46,7 @@ namespace ao_lab
         case AoDebugView::RefVisibilityDiff:  return AO_DEBUG_REF_VIS_DIFF;
         case AoDebugView::RefBentNormalError: return AO_DEBUG_REF_BENT_ERROR;
         case AoDebugView::GBufferNormal:      return AO_DEBUG_GBUFFER_NORMAL;
+        case AoDebugView::TechniqueDebug:     return AO_DEBUG_TECHNIQUE;
         default:                              return 0;
         }
     }
@@ -69,6 +71,8 @@ namespace ao_lab
             nvrhi::BindingLayoutItem::Texture_SRV(2),
             nvrhi::BindingLayoutItem::Texture_SRV(3),
             nvrhi::BindingLayoutItem::Texture_SRV(4),
+            nvrhi::BindingLayoutItem::Texture_SRV(5),
+            nvrhi::BindingLayoutItem::Texture_SRV(6),
         };
         m_DebugLayout = device->createBindingLayout(debugLayout);
 
@@ -105,6 +109,8 @@ namespace ao_lab
         nvrhi::ITexture* aoA,
         nvrhi::ITexture* aoB,
         nvrhi::ITexture* aoReference,
+        nvrhi::ITexture* techniqueDebugA,
+        nvrhi::ITexture* techniqueDebugB,
         const Parameters& params)
     {
         if (!m_DebugPS || params.view == AoDebugView::Lit)
@@ -136,6 +142,8 @@ namespace ao_lab
             nvrhi::BindingSetItem::Texture_SRV(2, aoA),
             nvrhi::BindingSetItem::Texture_SRV(3, aoB ? aoB : aoA),
             nvrhi::BindingSetItem::Texture_SRV(4, aoReference ? aoReference : black),
+            nvrhi::BindingSetItem::Texture_SRV(5, techniqueDebugA ? techniqueDebugA : black),
+            nvrhi::BindingSetItem::Texture_SRV(6, techniqueDebugB ? techniqueDebugB : black),
         };
         nvrhi::BindingSetHandle bindingSet = m_BindingSets.GetOrCreateBindingSet(bindingSetDesc, m_DebugLayout);
 
@@ -148,6 +156,7 @@ namespace ao_lab
         constants.hasReference = aoReference ? 1 : 0;
         constants.angleRangeDeg = std::max(params.angleRangeDeg, 1.f);
         constants.diffRange = std::max(params.diffRange, 1e-3f);
+        constants.techniqueDebugMask = (techniqueDebugA ? 1u : 0u) | (techniqueDebugB && aoB ? 2u : 0u);
         commandList->writeBuffer(m_DebugCB, &constants, sizeof(constants));
 
         const nvrhi::TextureDesc& fbDesc = framebuffer->getDesc().colorAttachments[0].texture->getDesc();

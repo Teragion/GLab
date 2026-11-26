@@ -35,6 +35,7 @@ struct AoConvertConstants
 #define AO_DEBUG_REF_VIS_DIFF        5  // visibility - visibility_ref, diverging colormap (needs reference)
 #define AO_DEBUG_REF_BENT_ERROR      6  // angle(B, B_ref), heat map (needs reference)
 #define AO_DEBUG_GBUFFER_NORMAL      7  // G-buffer normal, 0.5 * N + 0.5 (sanity check)
+#define AO_DEBUG_TECHNIQUE           8  // technique-specific debug texture (IAoTechnique::GetDebugTexture), shown as RGB
 
 struct AoDebugConstants
 {
@@ -48,7 +49,7 @@ struct AoDebugConstants
     uint    hasReference;
     float   angleRangeDeg;    // heat map range for angle views
     float   diffRange;        // +/- range for the diverging difference view
-    float   padding;
+    uint    techniqueDebugMask; // bit 0: technique A has a debug texture, bit 1: technique B
 };
 
 // ao_split_compose_cs.hlsl: builds the AO texture seen by the lighting pass in A/B mode
@@ -58,6 +59,33 @@ struct AoSplitConstants
     float2  viewportSize;
     float   splitX;
     float3  padding;
+};
+
+// ---------------------------------------------------------------------------
+// XeGTAO adapter (xegtao_cs.hlsl). XeGTAO's own GTAOConstants live in register b0, these in b1.
+// ---------------------------------------------------------------------------
+
+// Depth MIP chain used by the main pass (all produce 5 MIPs of viewspace linear depth)
+#define XEGTAO_DEPTH_MIP_NATIVE      0  // XeGTAO_DepthMIPFilter: falloff-weighted average biased to the farthest depth
+#define XEGTAO_DEPTH_MIP_FARTHEST    1  // 2x2 max of linear depth (= min of reverse-Z NDC): far HiZ
+#define XEGTAO_DEPTH_MIP_NEAREST     2  // 2x2 min of linear depth (= max of reverse-Z NDC): near HiZ (RTXPT Intro)
+
+// CSDebug outputs (technique debug texture)
+#define XEGTAO_DEBUG_NONE            0
+#define XEGTAO_DEBUG_RECONSTRUCTION  1  // |P_xegtao - P_donut| / z, heat map up to debugScale (relative error)
+#define XEGTAO_DEBUG_NORMALS         2  // angle between G-buffer normal (to view space) and normal derived from depth by XeGTAO
+#define XEGTAO_DEBUG_VIEW_NORMAL     3  // G-buffer normal in XeGTAO view space, 0.5 * n + 0.5 (expect +Y up, +Z away from camera)
+#define XEGTAO_DEBUG_DEPTH_MIP       4  // working depth MIP 'debugMip', z / debugScale
+#define XEGTAO_DEBUG_EDGES           5  // packed denoiser edges (1 = no edge)
+
+struct XeGtaoAdapterConstants
+{
+    PlanarViewConstants view;
+
+    uint    depthMipMode;       // XEGTAO_DEPTH_MIP_*
+    uint    debugMode;          // XEGTAO_DEBUG_*
+    uint    debugMip;
+    float   debugScale;
 };
 
 #endif // AO_LAB_CB_H

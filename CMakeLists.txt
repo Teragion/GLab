@@ -55,6 +55,7 @@ ao_lab_compile_shaders(
     SOURCES ${ao_lab_shaders}
     FOLDER ${folder}
     INCLUDES ${CMAKE_SOURCE_DIR}/shaders
+    IGNORE_INCLUDES cmath vaShared.hlsl   # #ifdef-guarded includes in shaders/xegtao/XeGTAO.h/.hlsli; ShaderMake's dependency scan ignores #ifdef
     DXIL ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders/${project}/dxil
     SPIRV_DXC ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders/${project}/spirv
 )

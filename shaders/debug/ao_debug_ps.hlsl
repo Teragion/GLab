@@ -16,6 +16,8 @@ Texture2D<float4> t_Normals : register(t1);
 Texture2D<float4> t_AoA : register(t2);
 Texture2D<float4> t_AoB : register(t3);
 Texture2D<float4> t_AoRef : register(t4);
+Texture2D<float4> t_TechniqueDebugA : register(t5);
+Texture2D<float4> t_TechniqueDebugB : register(t6);
 
 static const float c_RadToDeg = 57.29577951;
 
@@ -87,7 +89,15 @@ void main(
 
     float3 color = 0;
 
-    if (background)
+    if (g_Const.mode == AO_DEBUG_TECHNIQUE)
+    {
+        // Technique-provided display values (they handle the background themselves)
+        const uint bit = useB ? 2u : 1u;
+        color = (g_Const.techniqueDebugMask & bit) != 0
+            ? (useB ? t_TechniqueDebugB[pixel].rgb : t_TechniqueDebugA[pixel].rgb)
+            : Checker(pixel);
+    }
+    else if (background)
     {
         color = float3(0.10, 0.11, 0.14);
     }
