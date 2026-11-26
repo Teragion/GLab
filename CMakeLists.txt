@@ -54,7 +54,7 @@ ao_lab_compile_shaders(
     CONFIG ${CMAKE_SOURCE_DIR}/shaders/shaders.cfg
     SOURCES ${ao_lab_shaders}
     FOLDER ${folder}
-    INCLUDES ${CMAKE_SOURCE_DIR}/shaders ${CMAKE_SOURCE_DIR}/external/XeGTAO/Source/Rendering/Shaders
+    INCLUDES ${CMAKE_SOURCE_DIR}/shaders
     DXIL ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders/${project}/dxil
     SPIRV_DXC ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders/${project}/spirv
 )
