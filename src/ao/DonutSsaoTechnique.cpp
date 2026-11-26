@@ -34,7 +34,6 @@ namespace ao_lab
     void DonutSsaoTechnique::CreateResources(const AoInputs& inputs)
     {
         const nvrhi::TextureDesc& depthDesc = inputs.depth->getDesc();
-        const bool isVulkan = m_Context.device->getGraphicsAPI() == nvrhi::GraphicsAPI::VULKAN;
 
         nvrhi::TextureDesc desc;
         desc.width = depthDesc.width;
@@ -44,9 +43,7 @@ namespace ao_lab
         desc.keepInitialState = true;
         if (m_DirectionalOcclusion)
         {
-            // Donut's blur shader declares the DO target as VK_IMAGE_FORMAT("rgba8"), which matches RGBA8_UNORM on Vulkan.
-            // UNORM cannot hold the negative components of the occlusion direction, so use RGBA16F on DX12.
-            desc.format = isVulkan ? nvrhi::Format::RGBA8_UNORM : nvrhi::Format::RGBA16_FLOAT;
+            desc.format = nvrhi::Format::RGBA16_FLOAT;
             desc.debugName = "DonutSsao/DirectionalOcclusion";
         }
         else
@@ -68,6 +65,8 @@ namespace ao_lab
 
         if (!m_Convert)
             m_Convert = std::make_unique<AoConvertPass>(m_Context);
+        else
+            m_Convert->ResetBindingCache();
 
         m_BoundDepth = inputs.depth;
         m_BoundNormals = inputs.gbufferNormals;
@@ -122,10 +121,6 @@ namespace ao_lab
             ImGui::SetTooltip("SsaoPass DO variant. Bent normal = normalize(N - k * occlusionDir): an approximation, not a cosine-weighted bent normal.");
 
         if (m_DirectionalOcclusion)
-        {
             ImGui::SliderFloat("Bent Normal k (approx.)", &m_BentNormalStrength, 0.f, 4.f);
-            if (m_Context.device->getGraphicsAPI() == nvrhi::GraphicsAPI::VULKAN)
-                ImGui::TextColored(ImVec4(1.f, 0.7f, 0.2f, 1.f), "Vulkan: DO target is RGBA8_UNORM, negative\ndirection components are clamped.");
-        }
     }
 }

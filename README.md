@@ -11,6 +11,8 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release --target ao_lab --parallel
 ```
 
+CMake applies `cmake/donut-ssao-rgba16f.patch` to the Donut checkout. It changes the two Vulkan directional SSAO output declarations to `rgba16f`; both backends use Donut's `SsaoPass`. The two modified shader files in the submodule working tree are expected.
+
 Media: `media/glTF-Sample-Assets` is a sparse clone of KhronosGroup/glTF-Sample-Assets (Sponza, BrainStem, DamagedHelmet, FlightHelmet):
 
 ```powershell

@@ -1,0 +1,26 @@
+diff --git a/shaders/passes/ssao_blur_cs.hlsl b/shaders/passes/ssao_blur_cs.hlsl
+index 804dcf4..cd2804a 100644
+--- a/shaders/passes/ssao_blur_cs.hlsl
++++ b/shaders/passes/ssao_blur_cs.hlsl
+@@ -29,7 +29,7 @@ SamplerState s_Point : register(s0);
+ Texture2DArray<float> t_DeinterleavedDepth : register(t0);
+ #if DIRECTIONAL_OCCLUSION
+ Texture2DArray<float4> t_DeinterleavedSSAO : register(t1);
+-VK_IMAGE_FORMAT("rgba8") RWTexture2D<float4> u_RenderTarget : register(u0);
++VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4> u_RenderTarget : register(u0);
+ #else
+ Texture2DArray<float> t_DeinterleavedSSAO : register(t1);
+ VK_IMAGE_FORMAT("r8") RWTexture2D<float> u_RenderTarget : register(u0);
+diff --git a/shaders/passes/ssao_compute_cs.hlsl b/shaders/passes/ssao_compute_cs.hlsl
+index dda78f6..9ce35e0 100644
+--- a/shaders/passes/ssao_compute_cs.hlsl
++++ b/shaders/passes/ssao_compute_cs.hlsl
+@@ -33,7 +33,7 @@ Texture2D<uint> t_Normals : register(t1);
+ Texture2D<float4> t_Normals : register(t1);
+ #endif
+ #if DIRECTIONAL_OCCLUSION
+-VK_IMAGE_FORMAT("rgba8") RWTexture2DArray<float4> u_RenderTarget : register(u0);
++VK_IMAGE_FORMAT("rgba16f") RWTexture2DArray<float4> u_RenderTarget : register(u0);
+ #else
+ VK_IMAGE_FORMAT("r8") RWTexture2DArray<float> u_RenderTarget : register(u0);
+ #endif
