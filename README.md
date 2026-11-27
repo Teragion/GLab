@@ -1,6 +1,6 @@
 # AO Lab
 
-Real-time AO test bed built on [NVIDIA Donut](https://github.com/NVIDIA-RTX/Donut). The plan is in [AO_LAB_PLAN.md](AO_LAB_PLAN.md).
+Real-time AO test bed built on [NVIDIA Donut](https://github.com/NVIDIA-RTX/Donut).
 Done so far: stage 0 (baseline), stage 0.5 (shader hot reload), stage 1 (AO framework + debug views), stage 2 (XeGTAO), stage 3 (environment + local lights) and stage 4 (bent-normal lighting).
 
 ## Build

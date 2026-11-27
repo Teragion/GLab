@@ -8,4 +8,4 @@
 *.jpg binary
 *.bin binary
 *.ttf binary
-cmake/*.patch text eol=lf
+*.patch text eol=lf
