@@ -156,5 +156,8 @@ Donut / Donut-Samples: MIT. XeGTAO: MIT (Intel). Code copied from Donut keeps it
 RTXPT code (later stages, `borrowed/rtxpt/`) is under the NVIDIA RTX SDKs License, not MIT.
 
 <p align="center">
-  <img src="cc.png" />
+  <img src="gemi.png" alt="Gemini" />
+  &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+  <img src="cc.png" alt="Claude" />
 </p>
+
