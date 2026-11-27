@@ -152,8 +152,13 @@ bin\ao_lab.exe -camera 9 1.6 -1.2 -4 3.5 1.5 -view 1 -split -techA 2 -techB 1
 
 ## Licenses
 
-Donut / Donut-Samples: MIT. XeGTAO: MIT (Intel). Code copied from Donut keeps its original header.
-RTXPT code (later stages, `borrowed/rtxpt/`) is under the NVIDIA RTX SDKs License, not MIT.
+GLab's own code is licensed under the [GNU General Public License v3.0](LICENSE).
+
+Third-party code and assets keep their original licenses and headers:
+- Donut / Donut-Samples: MIT (code copied from Donut keeps its original header).
+- XeGTAO (`shaders/xegtao/`): MIT (Intel).
+- Fonts (`media/fonts/`): Apache-2.0.
+- Note: NVIDIA RTXPT code (if used in later stages) is under the NVIDIA RTX SDKs License, which is incompatible with GPLv3.
 
 <p align="center">
   <img src="gemi.png" alt="Gemini" />
