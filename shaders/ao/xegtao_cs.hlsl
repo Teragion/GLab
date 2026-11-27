@@ -175,16 +175,215 @@ void CSPrefilterDepths16x16(uint2 dispatchThreadID : SV_DispatchThreadID, uint2 
 }
 
 // ---------------------------------------------------------------------------
-// Main pass (slice count / steps per slice as in vaGTAO.hlsl)
+// Main pass (slice count / steps per slice as in vaGTAO.hlsl).
+// Local copy of XeGTAO_MainPass so all experiment switches are single-variable diffs in one code path;
+// helpers (edges, FastACos, RotFromToMatrix, packing, denoise) still come from unmodified XeGTAO.hlsli.
 // ---------------------------------------------------------------------------
+
+void AoLab_XeGTAO_MainPass(const uint2 pixCoord, lpfloat sliceCount, lpfloat stepsPerSlice, const lpfloat2 localNoise, lpfloat3 viewspaceNormal, const GTAOConstants consts)
+{
+    float2 normalizedScreenPos = (pixCoord + 0.5.xx) * consts.ViewportPixelSize;
+
+    lpfloat4 valuesUL = t_WorkingDepth.GatherRed(s_PointClamp, float2(pixCoord * consts.ViewportPixelSize));
+    lpfloat4 valuesBR = t_WorkingDepth.GatherRed(s_PointClamp, float2(pixCoord * consts.ViewportPixelSize), int2(1, 1));
+
+    lpfloat viewspaceZ = valuesUL.y;
+    const lpfloat pixLZ = valuesUL.x;
+    const lpfloat pixTZ = valuesUL.z;
+    const lpfloat pixRZ = valuesBR.z;
+    const lpfloat pixBZ = valuesBR.x;
+
+    lpfloat4 edgesLRTB = XeGTAO_CalculateEdges((lpfloat)viewspaceZ, (lpfloat)pixLZ, (lpfloat)pixRZ, (lpfloat)pixTZ, (lpfloat)pixBZ);
+    u_WorkingEdges[pixCoord] = XeGTAO_PackEdges(edgesLRTB);
+
+#ifdef XE_GTAO_FP32_DEPTHS
+    viewspaceZ *= 0.99999;
+#else
+    viewspaceZ *= 0.99920;
+#endif
+
+    const float3 pixCenterPos = XeGTAO_ComputeViewspacePosition(normalizedScreenPos, viewspaceZ, consts);
+    const lpfloat3 viewVec = (lpfloat3)normalize(-pixCenterPos);
+
+    const lpfloat effectRadius             = (lpfloat)consts.EffectRadius * (lpfloat)consts.RadiusMultiplier;
+    const lpfloat sampleDistributionPower  = (lpfloat)consts.SampleDistributionPower;
+    const lpfloat thinOccluderCompensation = (lpfloat)consts.ThinOccluderCompensation;
+    const lpfloat falloffRange             = (lpfloat)consts.EffectFalloffRange * effectRadius;
+    const lpfloat falloffFrom              = effectRadius * ((lpfloat)1 - (lpfloat)consts.EffectFalloffRange);
+    const lpfloat falloffMul               = (lpfloat)-1.0 / falloffRange;
+    const lpfloat falloffAdd               = falloffFrom / falloffRange + (lpfloat)1.0;
+
+    const lpfloat noiseSlice  = (lpfloat)localNoise.x;
+    const lpfloat noiseSample = (lpfloat)localNoise.y;
+    const lpfloat pixelTooCloseThreshold = 1.3;
+
+    const float2 pixelDirRBViewspaceSizeAtCenterZ = viewspaceZ.xx * consts.NDCToViewMul_x_PixelSize;
+    const lpfloat screenspaceRadius = effectRadius / (lpfloat)pixelDirRBViewspaceSizeAtCenterZ.x;
+    const lpfloat smallRadiusFade = saturate((10 - screenspaceRadius) / 100) * 0.5;
+
+    const lpfloat3x3 rotToView = XeGTAO_RotFromToMatrix(lpfloat3(0, 0, -1), viewVec);
+
+    lpfloat visibilitySum = 0;
+    lpfloat sliceWeightSum = 0;
+    lpfloat3 bentNormal = 0;
+
+    for (lpfloat slice = 0; slice < sliceCount; slice++)
+    {
+        const lpfloat sliceK = (slice + noiseSlice) / sliceCount;
+        const lpfloat phi = sliceK * XE_GTAO_PI;
+        const lpfloat cosPhi = cos(phi);
+        const lpfloat sinPhi = sin(phi);
+
+        lpfloat2 omega;
+        lpfloat sliceScreenspaceRadius;
+        lpfloat3 orthoDirectionVec;
+        lpfloat3 axisVec;
+        lpfloat sliceWeight = 1.0;
+
+        if (g_Adapter.sliceMode == XEGTAO_SLICE_VIEW_TANGENT)
+        {
+            // Sample azimuth uniformly in the tangent plane perpendicular to viewVec.
+            orthoDirectionVec = (lpfloat3)mul(rotToView, lpfloat3(cosPhi, sinPhi, 0));
+            axisVec = normalize(cross(orthoDirectionVec, viewVec));
+
+            // Exact screen-pixel tangent of the 3D slice plane (pixCenterPos, orthoDirectionVec), scaled to effectRadius.
+            const float3 tF = float3(orthoDirectionVec);
+            const float2 dImg = (tF.xy * pixCenterPos.z - pixCenterPos.xy * tF.z) / (pixCenterPos.z * pixCenterPos.z);
+            const float2 omegaF = (float(effectRadius) * dImg) / consts.NDCToViewMul_x_PixelSize;
+            omega = (lpfloat2)omegaF;
+            sliceScreenspaceRadius = max((lpfloat)length(omegaF), (lpfloat)1e-4);
+        }
+        else
+        {
+            omega = lpfloat2(cosPhi, -sinPhi) * screenspaceRadius;
+            sliceScreenspaceRadius = max(screenspaceRadius, (lpfloat)1e-4);
+
+            const lpfloat3 directionVec = lpfloat3(cosPhi, sinPhi, 0);
+            const lpfloat3 orthoRaw = directionVec - (dot(directionVec, viewVec) * viewVec);
+            if (g_Adapter.sliceMode == XEGTAO_SLICE_SCREEN_XY_JACOBIAN)
+            {
+                const lpfloat orthoLenSq = max(dot(orthoRaw, orthoRaw), (lpfloat)1e-4);
+                orthoDirectionVec = orthoRaw * rsqrt(orthoLenSq);
+                sliceWeight = abs(viewVec.z) / orthoLenSq;
+            }
+            else
+            {
+                orthoDirectionVec = orthoRaw;
+            }
+            axisVec = normalize(cross(orthoDirectionVec, viewVec));
+        }
+
+        const lpfloat minS = pixelTooCloseThreshold / sliceScreenspaceRadius;
+
+        lpfloat3 projectedNormalVec = viewspaceNormal - axisVec * dot(viewspaceNormal, axisVec);
+        lpfloat signNorm = (lpfloat)sign(dot(orthoDirectionVec, projectedNormalVec));
+        lpfloat projectedNormalVecLength = length(projectedNormalVec);
+        lpfloat cosNorm = (lpfloat)saturate(dot(projectedNormalVec, viewVec) / max(projectedNormalVecLength, (lpfloat)1e-4));
+        lpfloat n = signNorm * XeGTAO_FastACos(cosNorm);
+
+        const lpfloat lowHorizonCos0 = cos(n + XE_GTAO_PI_HALF);
+        const lpfloat lowHorizonCos1 = cos(n - XE_GTAO_PI_HALF);
+        lpfloat horizonCos0 = lowHorizonCos0;
+        lpfloat horizonCos1 = lowHorizonCos1;
+
+        [unroll]
+        for (lpfloat step = 0; step < stepsPerSlice; step++)
+        {
+            const lpfloat stepBaseNoise = lpfloat(slice + step * stepsPerSlice) * 0.6180339887498948482;
+            lpfloat stepNoise = frac(noiseSample + stepBaseNoise);
+            lpfloat s = (step + stepNoise) / stepsPerSlice;
+            s = (lpfloat)pow(s, sampleDistributionPower);
+            s += minS;
+
+            lpfloat2 sampleOffset = s * omega;
+            lpfloat sampleOffsetLength = length(sampleOffset);
+            const lpfloat mipLevel = (lpfloat)clamp(log2(sampleOffsetLength) - consts.DepthMIPSamplingOffset, 0, XE_GTAO_DEPTH_MIP_LEVELS);
+            sampleOffset = round(sampleOffset) * (lpfloat2)consts.ViewportPixelSize;
+
+            float2 sampleScreenPos0 = normalizedScreenPos + sampleOffset;
+            float  SZ0 = t_WorkingDepth.SampleLevel(s_PointClamp, sampleScreenPos0, mipLevel).x;
+            float3 samplePos0 = XeGTAO_ComputeViewspacePosition(sampleScreenPos0, SZ0, consts);
+
+            float2 sampleScreenPos1 = normalizedScreenPos - sampleOffset;
+            float  SZ1 = t_WorkingDepth.SampleLevel(s_PointClamp, sampleScreenPos1, mipLevel).x;
+            float3 samplePos1 = XeGTAO_ComputeViewspacePosition(sampleScreenPos1, SZ1, consts);
+
+            float3 sampleDelta0 = samplePos0 - pixCenterPos;
+            float3 sampleDelta1 = samplePos1 - pixCenterPos;
+            lpfloat sampleDist0 = (lpfloat)length(sampleDelta0);
+            lpfloat sampleDist1 = (lpfloat)length(sampleDelta1);
+
+            lpfloat3 sampleHorizonVec0 = (lpfloat3)(sampleDelta0 / sampleDist0);
+            lpfloat3 sampleHorizonVec1 = (lpfloat3)(sampleDelta1 / sampleDist1);
+
+            lpfloat falloffBase0 = length(lpfloat3(sampleDelta0.x, sampleDelta0.y, sampleDelta0.z * (1 + thinOccluderCompensation)));
+            lpfloat falloffBase1 = length(lpfloat3(sampleDelta1.x, sampleDelta1.y, sampleDelta1.z * (1 + thinOccluderCompensation)));
+            lpfloat weight0 = saturate(falloffBase0 * falloffMul + falloffAdd);
+            lpfloat weight1 = saturate(falloffBase1 * falloffMul + falloffAdd);
+
+            if (g_Adapter.screenBoundsMode == XEGTAO_BOUNDS_DISCARD)
+            {
+                if (any(sampleScreenPos0 < 0.0) || any(sampleScreenPos0 > 1.0))
+                    weight0 = 0;
+                if (any(sampleScreenPos1 < 0.0) || any(sampleScreenPos1 > 1.0))
+                    weight1 = 0;
+            }
+
+            lpfloat shc0 = (lpfloat)dot(sampleHorizonVec0, viewVec);
+            lpfloat shc1 = (lpfloat)dot(sampleHorizonVec1, viewVec);
+
+            shc0 = lerp(lowHorizonCos0, shc0, weight0);
+            shc1 = lerp(lowHorizonCos1, shc1, weight1);
+
+            horizonCos0 = max(horizonCos0, shc0);
+            horizonCos1 = max(horizonCos1, shc1);
+        }
+
+        projectedNormalVecLength = lerp(projectedNormalVecLength, 1, 0.05);
+
+        lpfloat h0 = -XeGTAO_FastACos(horizonCos1);
+        lpfloat h1 = XeGTAO_FastACos(horizonCos0);
+
+        lpfloat iarc0 = (cosNorm + (lpfloat)2 * h0 * (lpfloat)sin(n) - (lpfloat)cos((lpfloat)2 * h0 - n)) / (lpfloat)4;
+        lpfloat iarc1 = (cosNorm + (lpfloat)2 * h1 * (lpfloat)sin(n) - (lpfloat)cos((lpfloat)2 * h1 - n)) / (lpfloat)4;
+        lpfloat localVisibility = projectedNormalVecLength * (iarc0 + iarc1);
+        visibilitySum += localVisibility * sliceWeight;
+        sliceWeightSum += sliceWeight;
+
+        lpfloat t0 = (6 * sin(h0 - n) - sin(3 * h0 - n) + 6 * sin(h1 - n) - sin(3 * h1 - n) + 16 * sin(n) - 3 * (sin(h0 + n) + sin(h1 + n))) / 12;
+        lpfloat t1 = (-cos(3 * h0 - n) - cos(3 * h1 - n) + 8 * cos(n) - 3 * (cos(h0 + n) + cos(h1 + n))) / 12;
+
+        lpfloat3 localBentNormal;
+        if (g_Adapter.sliceMode == XEGTAO_SLICE_SCREEN_XY)
+        {
+            localBentNormal = lpfloat3(cosPhi * t0, sinPhi * t0, -t1);
+            localBentNormal = (lpfloat3)mul(rotToView, localBentNormal) * projectedNormalVecLength;
+        }
+        else
+        {
+            localBentNormal = (orthoDirectionVec * t0 + viewVec * t1) * (projectedNormalVecLength * sliceWeight);
+        }
+        bentNormal += localBentNormal;
+    }
+
+    lpfloat visibility = smallRadiusFade / sliceCount + visibilitySum / max(sliceWeightSum, (lpfloat)1e-4);
+    if (g_Adapter.powerAfterDenoise == 0)
+    {
+        visibility = pow(max(visibility, (lpfloat)0.0), (lpfloat)consts.FinalValuePower);
+        visibility = max((lpfloat)0.03, visibility);
+    }
+    bentNormal = normalize(bentNormal);
+
+    XeGTAO_OutputWorkingTerm(pixCoord, visibility, bentNormal, u_WorkingAOTerm);
+}
 
 void MainPass(uint2 pixCoord, lpfloat sliceCount, lpfloat stepsPerSlice)
 {
     if (any(pixCoord >= uint2(g_GTAOConsts.ViewportSize)))
         return;
 
-    XeGTAO_MainPass(pixCoord, sliceCount, stepsPerSlice, SpatioTemporalNoise(pixCoord, g_GTAOConsts.NoiseIndex),
-        LoadViewspaceNormal(pixCoord), g_GTAOConsts, t_WorkingDepth, s_PointClamp, u_WorkingAOTerm, u_WorkingEdges);
+    AoLab_XeGTAO_MainPass(pixCoord, sliceCount, stepsPerSlice,
+        SpatioTemporalNoise(pixCoord, g_GTAOConsts.NoiseIndex), LoadViewspaceNormal(pixCoord), g_GTAOConsts);
 }
 
 [numthreads(XE_GTAO_NUMTHREADS_X, XE_GTAO_NUMTHREADS_Y, 1)]
@@ -236,6 +435,12 @@ void CSUnpackToCommon(uint2 pixCoord : SV_DispatchThreadID)
     lpfloat visibility;
     lpfloat3 bentNormal;
     XeGTAO_DecodeVisibilityBentNormal(t_SourceAOTerm[pixCoord], visibility, bentNormal);
+
+    if (g_Adapter.powerAfterDenoise != 0)
+    {
+        visibility = pow(saturate(visibility), (lpfloat)g_GTAOConsts.FinalValuePower);
+        visibility = max((lpfloat)0.03, visibility);
+    }
 
     float3 B = mul(float4(bentNormal, 0), g_Adapter.view.matViewToWorld).xyz;
     float lenB = length(B);

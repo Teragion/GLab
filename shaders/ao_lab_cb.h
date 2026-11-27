@@ -71,6 +71,14 @@ struct AoSplitConstants
 #define XEGTAO_DEPTH_MIP_FARTHEST    1  // 2x2 max of linear depth (= min of reverse-Z NDC): far HiZ
 #define XEGTAO_DEPTH_MIP_NEAREST     2  // 2x2 min of linear depth (= max of reverse-Z NDC): near HiZ (RTXPT Intro)
 
+// Edge / view-angle experiments (kept in xegtao_cs.hlsl; XeGTAO.hlsli stays unmodified)
+#define XEGTAO_SLICE_SCREEN_XY          0  // XeGTAO native: uniform phi in screen XY plane
+#define XEGTAO_SLICE_VIEW_TANGENT       1  // uniform azimuth in the plane perpendicular to viewVec
+#define XEGTAO_SLICE_SCREEN_XY_JACOBIAN 2  // screen XY slices weighted by exact azimuthal Jacobian |Vz| / |ortho|^2
+
+#define XEGTAO_BOUNDS_CLAMP             0  // XeGTAO native: PointClamp depth + unclamped screenPos
+#define XEGTAO_BOUNDS_DISCARD           1  // discard out-of-bounds samples (weight = 0 -> flat tangent fallback)
+
 // CSDebug outputs (technique debug texture)
 #define XEGTAO_DEBUG_NONE            0
 #define XEGTAO_DEBUG_RECONSTRUCTION  1  // |P_xegtao - P_donut| / z, heat map up to debugScale (relative error)
@@ -87,6 +95,11 @@ struct XeGtaoAdapterConstants
     uint    debugMode;          // XEGTAO_DEBUG_*
     uint    debugMip;
     float   debugScale;
+
+    uint    sliceMode;          // XEGTAO_SLICE_*
+    uint    screenBoundsMode;   // XEGTAO_BOUNDS_*
+    uint    powerAfterDenoise;  // 0: pow(V, FinalValuePower) in MainPass (XeGTAO); 1: apply in UnpackToCommon after denoise
+    uint    padding0;
 };
 
 // ---------------------------------------------------------------------------

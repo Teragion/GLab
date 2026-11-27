@@ -20,6 +20,19 @@ namespace ao_lab
             Nearest = 2,   // 2x2 nearest: near HiZ (RTXPT Intro)
         };
 
+        enum class SliceMode : int
+        {
+            ScreenXY = 0,         // XeGTAO native: uniform phi in screen XY plane
+            ViewTangent = 1,      // uniform azimuth in the plane perpendicular to viewVec
+            ScreenXYJacobian = 2, // screen XY slices with exact azimuthal Jacobian weight
+        };
+
+        enum class ScreenBoundsMode : int
+        {
+            Clamp = 0,    // XeGTAO native: PointClamp depth + unclamped screenPos
+            Discard = 1,  // discard out-of-bounds samples (weight = 0)
+        };
+
         enum class DebugOutput : int
         {
             None = 0,
@@ -43,6 +56,9 @@ namespace ao_lab
             float finalValuePower = 2.2f;
             float depthMipSamplingOffset = 3.30f;
             DepthMipSource depthMipSource = DepthMipSource::Native;
+            SliceMode sliceMode = SliceMode::ScreenXY;
+            ScreenBoundsMode screenBounds = ScreenBoundsMode::Clamp;
+            bool powerAfterDenoise = false;     // apply FinalValuePower after denoise instead of before
             bool fp32 = false;                  // false: XeGTAO's fp16 path (DX12); Vulkan always uses fp32
             bool temporalNoise = true;          // NoiseIndex = frame % 64 (XeGTAO default with TAA); off = fixed noise
         };
@@ -55,7 +71,8 @@ namespace ao_lab
         void DrawUI() override;
 
         // Keys: quality, denoisePasses, radiusMultiplier, falloffRange, sampleDistributionPower, thinOccluderCompensation,
-        // finalValuePower, depthMipSamplingOffset, depthMipSource (0/1/2), fp32 (0/1), temporalNoise (0/1),
+        // finalValuePower, depthMipSamplingOffset, depthMipSource (0/1/2), sliceMode (0/1/2), screenBounds (0/1),
+        // powerAfterDenoise (0/1), fp32 (0/1), temporalNoise (0/1),
         // preset (0 XeGTAO defaults, 1 ground truth),
         // debug (DebugOutput), debugScale, debugMip
         bool SetOption(const char* key, float value) override;

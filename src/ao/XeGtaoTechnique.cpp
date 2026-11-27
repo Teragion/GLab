@@ -232,6 +232,9 @@ namespace ao_lab
         adapter.debugMode = uint32_t(m_Debug);
         adapter.debugMip = uint32_t(std::clamp(m_DebugMip, 0, XE_GTAO_DEPTH_MIP_LEVELS - 1));
         adapter.debugScale = std::max(m_DebugScale[int(m_Debug)], 1e-9f);
+        adapter.sliceMode = uint32_t(m_Settings.sliceMode);
+        adapter.screenBoundsMode = uint32_t(m_Settings.screenBounds);
+        adapter.powerAfterDenoise = m_Settings.powerAfterDenoise ? 1u : 0u;
         commandList->writeBuffer(m_AdapterConstants, &adapter, sizeof(adapter));
 
         nvrhi::ISampler* pointClamp = m_Context.commonPasses->m_PointClampSampler;
@@ -374,6 +377,9 @@ namespace ao_lab
         else if (k == "finalValuePower")            m_Settings.finalValuePower = value;
         else if (k == "depthMipSamplingOffset")     m_Settings.depthMipSamplingOffset = value;
         else if (k == "depthMipSource")             m_Settings.depthMipSource = DepthMipSource(std::clamp(int(value), 0, 2));
+        else if (k == "sliceMode")                  m_Settings.sliceMode = SliceMode(std::clamp(int(value), 0, 2));
+        else if (k == "screenBounds")               m_Settings.screenBounds = ScreenBoundsMode(std::clamp(int(value), 0, 1));
+        else if (k == "powerAfterDenoise")          m_Settings.powerAfterDenoise = value != 0.f;
         else if (k == "fp32")                       m_Settings.fp32 = value != 0.f;
         else if (k == "temporalNoise")              m_Settings.temporalNoise = value != 0.f;
         else if (k == "preset")                     { if (value != 0.f) ApplyGroundTruthPreset(); else ApplyDefaultPreset(); }
@@ -421,6 +427,31 @@ namespace ao_lab
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("RadiusMultiplier = 1, FinalValuePower = 1, FalloffRange = 0.1, ThinOccluderCompensation = 0.\n"
                 "Separates the GTAO estimate from XeGTAO's tuning when comparing against RTAO.");
+
+        if (ImGui::TreeNodeEx("Edge / angle experiments", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            ImGui::Combo("Slice sampling", reinterpret_cast<int*>(&m_Settings.sliceMode),
+                "XeGTAO (screen XY)\0View-tangent uniform (perp V)\0Screen XY + Jacobian weight\0");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("How slice azimuth phi is distributed:\n"
+                    "- XeGTAO: uniform in screen XY (tilts bent normal & darkens flat surfaces near edges).\n"
+                    "- View-tangent uniform: uniform azimuth in the plane perpendicular to viewVec (eliminates flat-surface edge drift & vignetting).\n"
+                    "- Screen XY + Jacobian: keeps screen XY steps, weights each slice by |Vz| / |ortho|^2.");
+
+            ImGui::Combo("Screen bounds", reinterpret_cast<int*>(&m_Settings.screenBounds),
+                "Clamp (XeGTAO)\0Discard out-of-bounds\0");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("How off-screen depth samples are handled:\n"
+                    "- Clamp: PointClamp repeats edge Z at unclamped screenPos (creates a camera-parallel fake wall for slanted surfaces).\n"
+                    "- Discard: sets weight = 0 outside [0, 1], falling back to the flat tangent horizon.");
+
+            ImGui::Checkbox("Final power after denoise", &m_Settings.powerAfterDenoise);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Applies pow(V, FinalValuePower) in UnpackToCommon after denoising instead of in MainPass.\n"
+                    "Lets the denoiser linearly average >1 and <1 slices first, reducing 1-slice edge noise & darkening.");
+
+            ImGui::TreePop();
+        }
 
         if (ImGui::TreeNode("Heuristics"))
         {
