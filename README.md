@@ -1,7 +1,7 @@
 # AO Lab
 
 Real-time AO test bed built on [NVIDIA Donut](https://github.com/NVIDIA-RTX/Donut).
-Done so far: stage 0 (baseline), stage 0.5 (shader hot reload), stage 1 (AO framework + debug views), stage 2 (XeGTAO), stage 3 (environment + local lights) and stage 4 (bent-normal lighting).
+Done so far: stage 0 (baseline), stage 0.5 (shader hot reload), stage 1 (AO framework + debug views), stage 2 (XeGTAO), stage 3 (environment + local lights), stage 4 (bent-normal lighting), stage 5 (RTAO Progressive/Matched reference + GPU error metrics/CSV + GPU timers), and FSAO (brought forward from stage 6).
 
 ## Build
 
@@ -37,8 +37,10 @@ GLab pins an official Donut commit in `external/donut`. Run the following steps 
 | Path | Contents |
 |---|---|
 | `src/AoLab.cpp` | App, derived from Donut-Samples `feature_demo/FeatureDemo.cpp` |
-| `src/ao/` | `IAoTechnique` interface, `None`, `Donut SSAO` wrapper, `XeGtaoTechnique`, `AoConvertPass` |
-| `src/debug/AoDebugPass.*` | Full-screen AO debug views and the A/B split compose pass |
+| `src/ao/` | `IAoTechnique` interface, `None`, `Donut SSAO`, `XeGtaoTechnique`, `RtaoTechnique`, `FsaoTechnique`, shared `AoSpatiotemporalFilter`, `AoConvertPass` |
+| `src/rt/RayTracingScene.*` | Per-mesh BLAS and scene TLAS for inline `RayQuery` |
+| `src/metrics/` | `AoMetricsPass` (GPU error reduction, ROI, CSV export) and `GpuTimer` (`nvrhi::ITimerQuery`) |
+| `src/debug/AoDebugPass.*` | Full-screen AO debug views (including reference diff views 5/6) and the A/B split compose pass |
 | `src/lighting/AoLabLightingPass.*`, `shaders/lighting/` | Copy of Donut's `DeferredLightingPass` reading `AO_BentNormal`; bent-normal lighting switches (`ao_lighting.hlsli`) |
 | `src/hotreload/ShaderHotReload.*` | Shader file watcher + runtime ShaderMake + staging install |
 | `src/env/EnvironmentProbe.*`, `shaders/env/` | Environment IBL probe (procedural sky or latlong HDR) and HDR background |
@@ -121,12 +123,17 @@ Save any file under `shaders/` and the app recompiles and reloads it, usually wi
 |---|---|
 | `-vk` / `-dx12` | Graphics API (default DX12) |
 | `-debug` | D3D12 debug layer / Vulkan validation + NVRHI validation |
-| `-techA <n>`, `-techB <n>` | Technique id: 0 None, 1 Donut SSAO, 2 XeGTAO (others: later stages) |
-| `-optA key=value`, `-optB key=value` | Technique option. Donut SSAO: `amount`, `surfaceBias`, `powerExponent`, `backgroundViewDepth`, `directional` (0/1), `bentNormalK`. XeGTAO: `quality` (0-3), `denoisePasses` (0-3), `radiusMultiplier`, `falloffRange`, `sampleDistributionPower`, `thinOccluderCompensation`, `finalValuePower`, `depthMipSamplingOffset`, `depthMipSource` (0 XeGTAO, 1 farthest, 2 nearest), `sliceMode` (0 XeGTAO screen XY, 1 view-tangent uniform, 2 screen XY + Jacobian), `screenBounds` (0 clamp, 1 discard OOB), `powerAfterDenoise` (0/1), `fp32`, `temporalNoise`, `preset` (0 defaults, 1 ground truth), `debug` (1 reconstruction, 2 normals, 3 view normal, 4 depth MIP, 5 edges), `debugScale`, `debugMip` |
+| `-techA <n>`, `-techB <n>` | Technique id: 0 None, 1 Donut SSAO, 2 XeGTAO, 8 RTAO (reference), 9 FSAO (others: later stages) |
+| `-optA key=value`, `-optB key=value` | Technique option. Donut SSAO: `amount`, `surfaceBias`, `powerExponent`, `backgroundViewDepth`, `directional` (0/1), `bentNormalK`. XeGTAO: `quality` (0-3), `denoisePasses` (0-3), `radiusMultiplier`, `falloffRange`, `sampleDistributionPower`, `thinOccluderCompensation`, `finalValuePower`, `depthMipSamplingOffset`, `depthMipSource` (0 XeGTAO, 1 farthest, 2 nearest), `sliceMode` (0 XeGTAO screen XY, 1 view-tangent uniform, 2 screen XY + Jacobian), `screenBounds` (0 clamp, 1 discard OOB), `powerAfterDenoise` (0/1), `fp32`, `temporalNoise`, `preset` (0 defaults, 1 ground truth), `debug` (1 reconstruction, 2 normals, 3 view normal, 4 depth MIP, 5 edges), `debugScale`, `debugMip`. RTAO: `mode` (0 progressive, 1 matched), `raysPerFrame`, `maxSamples`, `seed`, `normalBias`, `tMin`, `alphaTest` (0/1), `frozen`, plus denoiser keys (`spatialPasses`, `depthSigma`, `normalPower`, `temporal`, `temporalAlpha`, `temporalDepthThresh`, `temporalNormalThresh`, `clampHistory`). FSAO: `numPairs`, `numSteps`, `thickness`, `depthBias`, `normalBias`, `temporalNoise`, `stepJitter`, plus the same denoiser keys |
 | `-split` | A/B split screen |
-| `-view <n>` | Debug view: 0 lit, 1 visibility, 2 bent normal, 3 bent-vs-N angle, 4 visible cone half-angle, 7 G-buffer normal, 8 technique debug output, 9 lighting: specular occlusion, 10 lighting: diffuse visibility, 11 lighting: direct light kept (5/6 need the stage 5 reference) |
+| `-view <n>` | Debug view: 0 lit, 1 visibility, 2 bent normal, 3 bent-vs-N angle, 4 visible cone half-angle, 5 visibility - reference, 6 bent normal error vs reference, 7 G-buffer normal, 8 technique debug output, 9 lighting: specular occlusion, 10 lighting: diffuse visibility, 11 lighting: direct light kept |
 | `-radius <m>` | Shared world-space AO radius |
+| `-noTaa` | Disable TAA (no camera jitter, for exact reference comparisons) |
+| `-refSamples <n>`, `-refRaysPerFrame <n>`, `-refSeed <s>`, `-refBias <m>`, `-refAlphaTest <0/1>` | Enable dedicated Progressive RTAO reference pass (auto-pauses TAA jitter by default; unlocks views 5/6 and error metrics) |
+| `-roi x0 y0 x1 y1` | Normalized `[0, 1]` screen ROI for error metrics |
+| `-metricsCsv <file.csv>` | Append error metrics + GPU timings to CSV and exit when auto-capture finishes |
 | `-camera px py pz tx ty tz` | First-person camera at p looking at t |
+| `-camPreset <1..N>` | Jump to a numbered camera preset on load (runtime hotkeys: `1`–`6` to jump, `Shift+1`–`6` to save current view) |
 | `-screenshot <file.bmp>` | Save the frame (no UI) after `-screenshotFrames <n>` frames (default 120) or `-screenshotTime <s>` seconds, then exit |
 | `-screenshotUI` | Include the ImGui windows in the auto-screenshot |
 | `-noShaderWatch` | Start with the shader file watcher off (Ctrl+R still works) |

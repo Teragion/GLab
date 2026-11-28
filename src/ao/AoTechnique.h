@@ -20,6 +20,8 @@ namespace donut::engine
 
 namespace ao_lab
 {
+    class RayTracingScene;
+
     enum class AoTechniqueId
     {
         None,
@@ -31,14 +33,15 @@ namespace ao_lab
         Hbao,
         Ssdo,
         RtaoReference,
+        Fsao,
 
         Count
     };
 
     const char* GetAoTechniqueName(AoTechniqueId id);
 
-    // False for techniques that later stages will add; the UI shows them disabled.
-    bool IsAoTechniqueAvailable(AoTechniqueId id);
+    // False for techniques that later stages will add (or RTAO when the device lacks RayQuery).
+    bool IsAoTechniqueAvailable(AoTechniqueId id, bool rayTracingSupported = true);
 
     struct AoInputs
     {
@@ -47,6 +50,9 @@ namespace ao_lab
         nvrhi::ITexture* motionVectors = nullptr;
         nvrhi::ITexture* directLighting = nullptr;   // SSDO only (stage 6)
         const donut::engine::PlanarView* view = nullptr;
+        const donut::engine::PlanarView* prevView = nullptr;
+        bool prevViewValid = false;
+        RayTracingScene* rtScene = nullptr;          // RTAO (stage 5)
         uint32_t frameIndex = 0;
         float radiusWorld = 0.5f;                    // shared by all techniques
     };
@@ -57,6 +63,8 @@ namespace ao_lab
         nvrhi::DeviceHandle device;
         std::shared_ptr<donut::engine::ShaderFactory> shaderFactory;
         std::shared_ptr<donut::engine::CommonRenderPasses> commonPasses;
+        nvrhi::BindingLayoutHandle bindlessLayout;
+        bool rayTracingSupported = false;
     };
 
     class IAoTechnique

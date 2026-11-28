@@ -171,4 +171,100 @@ struct AoLightingConstants
 #define AO_DEBUG_LIGHTING_DIFFUSE    10
 #define AO_DEBUG_LIGHTING_MICROSHADOW 11
 
+// ---------------------------------------------------------------------------
+// Shared spatiotemporal AO denoiser (shaders/ao/ao_denoise_cs.hlsl)
+// Used by RTAO (Matched mode) and FSAO (optional denoise).
+// ---------------------------------------------------------------------------
+
+struct AoDenoiseConstants
+{
+    PlanarViewConstants view;
+    PlanarViewConstants prevView;
+
+    int     stepSize;             // a-trous stride (1, 2, 4, ...)
+    float   depthSigma;           // relative linear-depth sigma for spatial bilateral weight
+    float   normalPower;          // pow(max(0, dot(N, N_q)), normalPower)
+    float   temporalAlpha;        // blend factor for current frame (0.05..1.0)
+
+    float   temporalDepthThresh;  // relative depth threshold for history rejection
+    float   temporalNormalThresh; // minimum dot(N, prevN) for history acceptance
+    uint    historyValid;         // 0 on first frame or after ResetHistory
+    uint    clampHistory;         // 1: 3x3 neighborhood clamp on visibility to reduce ghosting
+};
+
+// ---------------------------------------------------------------------------
+// RTAO (plan §7, shaders/ao/rtao_cs.hlsl)
+// ---------------------------------------------------------------------------
+
+#define RTAO_MODE_PROGRESSIVE        0
+#define RTAO_MODE_MATCHED            1
+
+struct RtaoConstants
+{
+    PlanarViewConstants view;
+
+    float   radiusWorld;
+    float   normalBias;
+    float   tMin;
+    uint    raysPerFrame;
+
+    uint    accumulatedSamples;   // samples already in u_Accum before this dispatch
+    uint    frameIndex;
+    uint    seed;
+    uint    mode;                 // RTAO_MODE_*
+
+    uint    alphaTest;            // 1: evaluate alpha-tested cutouts via bindless UV/material lookup
+    uint3   padding;
+};
+
+// ---------------------------------------------------------------------------
+// FSAO (plan §8, brought forward to stage 5, shaders/ao/fsao_cs.hlsl)
+// ---------------------------------------------------------------------------
+
+struct FsaoConstants
+{
+    PlanarViewConstants view;
+
+    float   radiusWorld;
+    uint    numPairs;             // paired opposite directions around N (total rays = 2 * numPairs)
+    uint    numSteps;             // steps per ray, step k at t_k = radius * (k^2 / n^2)
+    float   thickness;            // view-space thickness threshold (<= 0: infinite)
+
+    float   depthBias;            // view-space depth bias (scales with viewZ)
+    float   normalBias;           // world-space ray origin offset along N
+    uint    frameIndex;
+    uint    temporalNoise;        // 1: animate per-pixel rotation across frames; 0: static
+
+    uint    stepJitter;           // 1: jitter sample step along k^2/n^2; 0: exact k^2/n^2
+    float3  padding;
+};
+
+// ---------------------------------------------------------------------------
+// GPU error metrics reduction (plan §7, shaders/metrics/ao_metrics_cs.hlsl)
+// ---------------------------------------------------------------------------
+
+struct AoMetricsConstants
+{
+    uint2   viewportOrigin;
+    uint2   viewportSize;
+
+    uint2   roiMin;               // inclusive pixel coords relative to viewportOrigin
+    uint2   roiMax;               // exclusive pixel coords relative to viewportOrigin
+
+    uint    groupsX;
+    uint3   padding;
+};
+
+struct AoMetricsPartial
+{
+    uint    validCount;
+    float   sumDiff;              // sum(V_test - V_ref)
+    float   sumAbsDiff;           // sum(|V_test - V_ref|)
+    float   sumSqDiff;            // sum((V_test - V_ref)^2)
+    float   sumAngleRad;          // sum(angle(B_test, B_ref)) in radians
+    float   sumVTest;             // sum(V_test)
+    float   sumVRef;              // sum(V_ref)
+    uint    padding;
+};
+
 #endif // AO_LAB_CB_H

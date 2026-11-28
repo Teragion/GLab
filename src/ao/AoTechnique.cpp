@@ -2,6 +2,8 @@
 #include "ao/NoAoTechnique.h"
 #include "ao/DonutSsaoTechnique.h"
 #include "ao/XeGtaoTechnique.h"
+#include "ao/RtaoTechnique.h"
+#include "ao/FsaoTechnique.h"
 
 #include <imgui.h>
 
@@ -20,18 +22,22 @@ namespace ao_lab
         case AoTechniqueId::Hbao:           return "HBAO";
         case AoTechniqueId::Ssdo:           return "SSDO";
         case AoTechniqueId::RtaoReference:  return "RTAO (reference)";
+        case AoTechniqueId::Fsao:           return "FSAO";
         default:                            return "?";
         }
     }
 
-    bool IsAoTechniqueAvailable(AoTechniqueId id)
+    bool IsAoTechniqueAvailable(AoTechniqueId id, bool rayTracingSupported)
     {
         switch (id)
         {
         case AoTechniqueId::None:
         case AoTechniqueId::DonutSsao:
         case AoTechniqueId::XeGTAO:
+        case AoTechniqueId::Fsao:
             return true;
+        case AoTechniqueId::RtaoReference:
+            return rayTracingSupported;
         default:
             return false;
         }
@@ -41,10 +47,12 @@ namespace ao_lab
     {
         switch (id)
         {
-        case AoTechniqueId::None:      return std::make_unique<NoAoTechnique>(context);
-        case AoTechniqueId::DonutSsao: return std::make_unique<DonutSsaoTechnique>(context);
-        case AoTechniqueId::XeGTAO:    return std::make_unique<XeGtaoTechnique>(context);
-        default:                       return nullptr;
+        case AoTechniqueId::None:          return std::make_unique<NoAoTechnique>(context);
+        case AoTechniqueId::DonutSsao:     return std::make_unique<DonutSsaoTechnique>(context);
+        case AoTechniqueId::XeGTAO:        return std::make_unique<XeGtaoTechnique>(context);
+        case AoTechniqueId::RtaoReference: return context.rayTracingSupported ? std::make_unique<RtaoTechnique>(context) : nullptr;
+        case AoTechniqueId::Fsao:          return std::make_unique<FsaoTechnique>(context);
+        default:                           return nullptr;
         }
     }
 

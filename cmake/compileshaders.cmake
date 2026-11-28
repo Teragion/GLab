@@ -146,6 +146,39 @@ function(ao_lab_compile_shaders)
 		set(params_SHADER_MODEL "6_5")
 	endif()
 
+    # AO Lab: inject include directories and default macros into the Visual Studio shader project
+    # via VS_USER_PROPS so HLSL Tools / VC++ IntelliSense (for shared .h/.hlsli/.hlsl) resolve includes
+    # without invoking MSBuild's FxCompile during builds.
+    if (MSVC)
+        set(_intellisense_includes "")
+        foreach(_inc IN LISTS params_INCLUDES DONUT_SHADER_INCLUDE_DIR)
+            file(TO_NATIVE_PATH "${_inc}" _inc_native)
+            list(APPEND _intellisense_includes "${_inc_native}")
+        endforeach()
+        list(REMOVE_DUPLICATES _intellisense_includes)
+        string(JOIN ";" _intellisense_includes_str ${_intellisense_includes})
+        string(REPLACE "_" "." _vs_shader_model "${params_SHADER_MODEL}")
+
+        set(_intellisense_props "${CMAKE_CURRENT_BINARY_DIR}/${params_TARGET}_intellisense.props")
+        file(WRITE "${_intellisense_props}"
+"<?xml version=\"1.0\" encoding=\"utf-8\"?>
+<Project ToolsVersion=\"4.0\" xmlns=\"http://schemas.microsoft.com/developer/msbuild/2003\">
+  <Import Project=\"$(UserRootDir)\\Microsoft.Cpp.$(Platform).user.props\" Condition=\"exists('$(UserRootDir)\\Microsoft.Cpp.$(Platform).user.props')\" Label=\"LocalAppDataPlatform\" />
+  <PropertyGroup>
+    <IncludePath>${_intellisense_includes_str};$(IncludePath)</IncludePath>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <FxCompile>
+      <AdditionalIncludeDirectories>${_intellisense_includes_str};%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>TARGET_D3D12=1;MODE=2;SOURCE=1;XEGTAO_FP32=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ShaderModel>${_vs_shader_model}</ShaderModel>
+    </FxCompile>
+  </ItemDefinitionGroup>
+</Project>
+")
+        set_target_properties(${params_TARGET} PROPERTIES VS_USER_PROPS "${_intellisense_props}")
+    endif()
+
     if ("${params_OUTPUT_FORMAT}" STREQUAL "HEADER")
         set(output_format_arg --headerBlob)
     elseif(("${params_OUTPUT_FORMAT}" STREQUAL "BINARY") OR ("${params_OUTPUT_FORMAT}" STREQUAL ""))

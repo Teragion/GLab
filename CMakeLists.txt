@@ -44,6 +44,9 @@ file(GLOB_RECURSE ao_lab_shaders CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/shaders/*.hlsl"
     "${CMAKE_SOURCE_DIR}/shaders/*.hlsli"
     "${CMAKE_SOURCE_DIR}/shaders/*.h")
+list(APPEND ao_lab_shaders
+    "${CMAKE_SOURCE_DIR}/shaders/shaders.cfg"
+    "${CMAKE_SOURCE_DIR}/shaders/shadertoolsconfig.json")
 file(GLOB_RECURSE ao_lab_sources CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/src/*.cpp"
     "${CMAKE_SOURCE_DIR}/src/*.h")
@@ -59,6 +62,7 @@ ao_lab_compile_shaders(
     DXIL ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders/${project}/dxil
     SPIRV_DXC ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/shaders/${project}/spirv
 )
+source_group(TREE "${CMAKE_SOURCE_DIR}/shaders" PREFIX "shaders" FILES ${ao_lab_shaders})
 
 add_executable(${project} WIN32 ${ao_lab_sources})
 target_include_directories(${project} PRIVATE

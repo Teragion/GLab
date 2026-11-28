@@ -38,6 +38,7 @@
 #include <donut/engine/ConsoleObjects.h>
 #include <donut/engine/FramebufferFactory.h>
 #include <donut/engine/Scene.h>
+#include <donut/engine/DescriptorTableManager.h>
 #include <donut/engine/ShaderFactory.h>
 #include <donut/engine/TextureCache.h>
 #include <donut/render/BloomPass.h>
@@ -66,6 +67,10 @@
 #include <nvrhi/common/misc.h>
 
 #include "ao/AoTechnique.h"
+#include "ao/RtaoTechnique.h"
+#include "rt/RayTracingScene.h"
+#include "metrics/AoMetricsPass.h"
+#include "metrics/GpuTimer.h"
 #include "debug/AoDebugPass.h"
 #include "lighting/AoLabLightingPass.h"
 #include "hotreload/ShaderHotReload.h"
@@ -83,6 +88,7 @@ using namespace ao_lab;
 static bool g_PrintSceneGraph = false;
 static bool g_PrintFormats = false;
 static std::string g_AutoScreenshotPath;   // -screenshot <file.bmp>: save the frame (without UI) and exit
+static std::string g_MetricsCsvPath;       // -metricsCsv <file.csv>: export error metrics row and exit
 static int g_AutoScreenshotFrames = 120;   // -screenshotFrames <n>: frames to render after the scene has loaded
 static float g_AutoScreenshotSeconds = 0.f; // -screenshotTime <s>: seconds after the scene has loaded (overrides frames)
 static bool g_ScreenshotWithUI = false;     // -screenshotUI: include the ImGui windows in the auto-screenshot
@@ -104,6 +110,15 @@ static bool g_DisableShaderWatch = false;  // -noShaderWatch: start with the sha
 static bool g_CameraOverride = false;      // -camera px py pz tx ty tz: first-person camera at p looking at t
 static dm::float3 g_CameraPosition;
 static dm::float3 g_CameraTarget;
+static int g_CameraPresetOverride = 0;     // -camPreset <1..N>: jump to a numbered camera preset on load
+
+struct CameraPreset
+{
+    std::string name;
+    std::string description;
+    dm::float3 position;
+    dm::float3 target;
+};
 
 class RenderTargets : public GBufferRenderTargets
 {
@@ -116,6 +131,7 @@ public:
     nvrhi::TextureHandle TemporalFeedback2;
     nvrhi::TextureHandle AoBentNormal[2];      // unified AO output of technique A / B (RGBA16F)
     nvrhi::TextureHandle AoBentNormalSplit;    // A/B composite fed to the lighting pass in split mode
+    nvrhi::TextureHandle AoReference;          // Progressive RTAO ground-truth reference (RGBA16F, plan §7)
     nvrhi::TextureHandle LightingDebug;        // plan §6 terms from the lighting pass (debug views)
 
     nvrhi::HeapHandle Heap;
@@ -193,6 +209,8 @@ public:
         AoBentNormal[1] = device->createTexture(desc);
         desc.debugName = "AO_BentNormal_Split";
         AoBentNormalSplit = device->createTexture(desc);
+        desc.debugName = "AO_Reference";
+        AoReference = device->createTexture(desc);
         desc.debugName = "LightingDebug";
         LightingDebug = device->createTexture(desc);
 
@@ -209,6 +227,7 @@ public:
                 AoBentNormal[0],
                 AoBentNormal[1],
                 AoBentNormalSplit,
+                AoReference,
                 LightingDebug
             };
 
@@ -330,6 +349,20 @@ struct UIData
     AoLightingSettings                  Lighting;                  // plan §6 switches
     std::vector<std::pair<std::string, float>> AoStartupOptions[2]; // -optA / -optB key=value
     bool                                RenderUnfocused = true;    // keep rendering (and hot reloading) while an editor has focus
+
+    // Plan §7: dedicated Progressive RTAO reference + error metrics
+    bool                                RefEnabled = false;
+    int                                 RefRaysPerFrame = 8;
+    int                                 RefMaxSamples = 256;
+    uint32_t                            RefSeed = 0;
+    float                               RefNormalBias = 0.002f;
+    bool                                RefAlphaTest = true;
+    bool                                RefDisableJitter = true;   // pause TAA jitter while reference is active for exact edge alignment
+    bool                                RefFrozen = false;
+    bool                                RefResetRequested = false;
+    AoMetricsRoi                        MetricsRoi;
+    std::string                         MetricsExportPath;         // one-shot CSV export requested from UI
+    std::string                         MetricsExportStatus;
 };
 
 class AoLab : public ApplicationBase
@@ -341,10 +374,13 @@ private:
     std::shared_ptr<NativeFileSystem>   m_NativeFs;
 	std::vector<std::string>            m_SceneFilesAvailable;
     std::string                         m_CurrentSceneName;
+    std::filesystem::path               m_MediaDir;
     std::filesystem::path               m_SceneDir;
 	std::shared_ptr<Scene>				m_Scene;
 	std::shared_ptr<ShaderFactory>      m_ShaderFactory;
     std::shared_ptr<DirectionalLight>   m_SunLight;
+    nvrhi::BindingLayoutHandle          m_BindlessLayout;
+    std::shared_ptr<DescriptorTableManager> m_DescriptorTable;
     std::shared_ptr<CascadedShadowMap>  m_ShadowMap;
     std::shared_ptr<FramebufferFactory> m_ShadowFramebuffer;
     std::shared_ptr<DepthPass>          m_ShadowDepthPass;
@@ -362,12 +398,19 @@ private:
     std::unique_ptr<BloomPass>          m_BloomPass;
     std::unique_ptr<ToneMappingPass>    m_ToneMappingPass;
     AoContext                           m_AoContext;
+    std::unique_ptr<RayTracingScene>    m_RtScene;
     std::unique_ptr<IAoTechnique>       m_AoTechniques[2];
+    std::unique_ptr<RtaoTechnique>      m_RefRtao;
+    std::unique_ptr<AoMetricsPass>      m_AoMetricsPass;
     std::unique_ptr<AoDebugPass>        m_AoDebugPass;
+    GpuTimer                            m_GpuTimers[3];          // 0 = Tech A, 1 = Tech B, 2 = Reference RTAO
     bool                                m_AoValid = false;
+    bool                                m_RefValid = false;
+    bool                                m_PrevViewMatrixValid = false; // valid even when TAA is disabled
     int                                 m_FramesSinceLoad = 0;
     float                               m_SecondsSinceLoad = 0.f;
     bool                                m_AutoScreenshotTaken = false;
+    bool                                m_AutoMetricsExported = false;
     std::unique_ptr<ShaderHotReload>    m_ShaderHotReload;
     std::unique_ptr<EnvironmentProbe>   m_EnvProbe;
     std::vector<std::shared_ptr<Light>> m_ActiveLights;          // scene lights minus the disabled ones, rebuilt per frame
@@ -386,6 +429,8 @@ private:
     bool                                m_PreviousViewsValid = false;
     FirstPersonCamera                   m_FirstPersonCamera;
     ThirdPersonCamera                   m_ThirdPersonCamera;
+    std::vector<CameraPreset>           m_CameraPresets;
+    int                                 m_ActiveCameraPreset = -1;
     BindingCache                        m_BindingCache;
     
     float                               m_CameraVerticalFov = 60.f;
@@ -422,8 +467,17 @@ public:
 
         m_NativeFs = std::make_shared<NativeFileSystem>();
 
+        m_MediaDir = mediaDir;
         m_SceneDir = mediaDir / "glTF-Sample-Assets/Models/";
         m_SceneFilesAvailable = FindScenes(*m_NativeFs, m_SceneDir);
+
+        // Also include local synthetic AO test scenes under media/ (e.g. ao_test_baffle/ao_test_baffle.gltf)
+        const std::filesystem::path baffleDir = mediaDir / "ao_test_baffle";
+        if (std::filesystem::exists(baffleDir))
+        {
+            std::vector<std::string> extraScenes = FindScenes(*m_NativeFs, baffleDir);
+            m_SceneFilesAvailable.insert(m_SceneFilesAvailable.end(), extraScenes.begin(), extraScenes.end());
+        }
 
         if (sceneName.empty() && m_SceneFilesAvailable.empty())
         {
@@ -431,14 +485,39 @@ public:
                 "Please make sure that folder contains valid scene files.", m_SceneDir.generic_string().c_str());
         }
         
-        m_TextureCache = std::make_shared<TextureCache>(GetDevice(), m_NativeFs, nullptr);
+        // Bindless descriptor table for RTAO alpha-test lookups (matching Donut-Samples rt_bindless)
+        {
+            nvrhi::BindlessLayoutDesc bindlessLayoutDesc;
+            bindlessLayoutDesc.visibility = nvrhi::ShaderType::Compute;
+            bindlessLayoutDesc.firstSlot = 0;
+            bindlessLayoutDesc.maxCapacity = 4096;
+            bindlessLayoutDesc.registerSpaces = {
+                nvrhi::BindingLayoutItem::RawBuffer_SRV(1),
+                nvrhi::BindingLayoutItem::Texture_SRV(2),
+            };
+            m_BindlessLayout = GetDevice()->createBindlessLayout(bindlessLayoutDesc);
+            m_DescriptorTable = std::make_shared<DescriptorTableManager>(GetDevice(), m_BindlessLayout);
+        }
+
+        m_TextureCache = std::make_shared<TextureCache>(GetDevice(), m_NativeFs, m_DescriptorTable);
 
         m_ShaderFactory = std::make_shared<ShaderFactory>(GetDevice(), m_RootFs, "/shaders");
         m_CommonPasses = std::make_shared<CommonRenderPasses>(GetDevice(), m_ShaderFactory);
 
+        m_RtScene = std::make_unique<RayTracingScene>(GetDevice());
+        log::info("Ray tracing (RayQuery): %s", m_RtScene->IsSupported() ? "supported" : "not supported");
+
         m_AoContext.device = GetDevice();
         m_AoContext.shaderFactory = m_ShaderFactory;
         m_AoContext.commonPasses = m_CommonPasses;
+        m_AoContext.bindlessLayout = m_BindlessLayout;
+        m_AoContext.rayTracingSupported = m_RtScene->IsSupported();
+
+        if (m_RtScene->IsSupported())
+            m_RefRtao = std::make_unique<RtaoTechnique>(m_AoContext);
+
+        for (GpuTimer& timer : m_GpuTimers)
+            timer.Init(GetDevice());
 
         // Shader hot reload: re-runs the ShaderMake command CMake exported for this platform and configuration.
         {
@@ -529,6 +608,11 @@ public:
         return m_SceneDir;
     }
 
+    std::filesystem::path const& GetMediaDir() const
+    {
+        return m_MediaDir;
+    }
+
     std::string GetCurrentSceneName() const
     {
         return m_CurrentSceneName;
@@ -556,6 +640,80 @@ public:
         {
             m_FirstPersonCamera.LookAt(m_ThirdPersonCamera.GetPosition(), m_ThirdPersonCamera.GetPosition() + m_ThirdPersonCamera.GetDir(), m_ThirdPersonCamera.GetUp());
         }
+    }
+
+    const std::vector<CameraPreset>& GetCameraPresets() const { return m_CameraPresets; }
+    int GetActiveCameraPreset() const { return m_ActiveCameraPreset; }
+
+    void InitCameraPresetsForScene()
+    {
+        m_CameraPresets.clear();
+        m_ActiveCameraPreset = -1;
+
+        std::string lowerName = std::filesystem::path(m_CurrentSceneName).filename().generic_string();
+        std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+
+        if (lowerName.find("sponza") != std::string::npos)
+        {
+            m_CameraPresets = {
+                { "Courtyard Overview",       "Main interior view: arches, curtains, foliage, floor & lion relief",      float3( 9.0f, 1.6f, -1.2f), float3(-4.0f, 3.5f,  1.5f) },
+                { "Foliage, Chain & Curtain", "Close-up: alpha-test vines, hanging chains & curtain-floor crease",       float3( 4.5f, 1.1f, -0.2f), float3( 1.8f, 0.9f,  2.4f) },
+                { "Upper Gallery Vaults",     "2nd floor arcade: vaulted ceilings, capitals & deep concave corners",     float3( 8.5f, 5.8f, -3.8f), float3(-4.0f, 5.5f, -4.2f) },
+                { "Ground Side Arcade",       "1st floor colonnade: groin vaults, long wall-floor corner & curtain back", float3( 8.5f, 1.5f, -4.2f), float3( 1.0f, 1.4f, -3.5f) },
+                { "Lion Relief Detail",       "Carved lion head & alcove: fine normal-mapped detail & small-radius AO",  float3(-6.5f, 1.8f,  0.0f), float3(-11.5f, 1.8f, 0.0f) },
+                { "Grazing Floor",            "Low grazing angle: depth bias, slice distortion & cone SO stress test",   float3( 7.5f, 0.35f, -0.8f), float3(-5.0f, 0.55f, 1.2f) },
+            };
+        }
+        else if (lowerName.find("ao_test_baffle") != std::string::npos)
+        {
+            m_CameraPresets = {
+                { "Baffle Overview", "Full plane + baffle comparison view (open floor on right, crease center)", float3(0.9f, 1.6f, 1.8f),  float3(0.5f, 0.0f,  0.0f) },
+                { "Crease Close-up", "Close-up of the 90-degree baffle-floor corner (V ~ 0.5 at base)",          float3(0.45f, 0.55f, 0.9f), float3(0.15f, 0.15f, 0.0f) },
+                { "Grazing Floor",   "Low grazing angle across the floor toward the baffle",                     float3(1.5f, 0.2f, 1.2f),  float3(0.0f, 0.15f, 0.0f) },
+            };
+        }
+        else if (m_Scene && m_Scene->GetSceneGraph() && m_Scene->GetSceneGraph()->GetRootNode())
+        {
+            const dm::box3 bounds = m_Scene->GetSceneGraph()->GetRootNode()->GetGlobalBoundingBox();
+            const float3 center = bounds.center();
+            const float r = std::max(length(bounds.diagonal()) * 0.5f, 0.5f);
+            m_CameraPresets = {
+                { "Front 3/4",       "Three-quarter overview of the asset",  center + float3( r * 1.1f,  r * 0.45f, r * 1.4f), center },
+                { "Close-up Detail", "Closer view for fine surface AO",      center + float3( r * 0.5f,  r * 0.2f,  r * 0.9f), center },
+                { "Side Profile",    "Side elevation view",                  center + float3( r * 1.7f,  r * 0.2f,  0.0f),     center },
+                { "Top-Down 45 deg", "Elevated angle for top crevices",      center + float3( 0.0f,      r * 1.3f,  r * 1.3f), center },
+            };
+        }
+    }
+
+    bool ApplyCameraPreset(int index)
+    {
+        if (index < 0 || index >= int(m_CameraPresets.size()))
+            return false;
+
+        const CameraPreset& preset = m_CameraPresets[index];
+        m_ui.ActiveSceneCamera.reset();
+        m_ui.UseThirdPersonCamera = false;
+        m_FirstPersonCamera.LookAt(preset.position, preset.target);
+        m_ActiveCameraPreset = index;
+        log::info("Camera preset %d: %s", index + 1, preset.name.c_str());
+        return true;
+    }
+
+    bool SaveCurrentCameraToPreset(int index)
+    {
+        if (index < 0 || index >= int(m_CameraPresets.size()))
+            return false;
+
+        dm::double3 pos, dir;
+        GetCameraPose(pos, dir);
+        m_CameraPresets[index].position = float3(pos);
+        m_CameraPresets[index].target = float3(pos + dir * 3.0);
+        m_CameraPresets[index].name = "Custom " + std::to_string(index + 1);
+        m_CameraPresets[index].description = "Saved from current camera (session only)";
+        m_ActiveCameraPreset = index;
+        log::info("Saved current camera to preset %d", index + 1);
+        return true;
     }
 
     // Donut stops rendering when the window loses focus. Keep rendering so shader edits saved from an editor
@@ -590,6 +748,26 @@ public:
             if (m_ShaderHotReload)
                 m_ShaderHotReload->RequestCompile();
             return true;
+        }
+
+        // Number keys 1..9 (top row or numpad): jump to camera preset; Shift+1..9 overwrites slot for this session.
+        if (action == GLFW_PRESS && !(mods & (GLFW_MOD_CONTROL | GLFW_MOD_ALT))
+            && (!ImGui::GetCurrentContext() || !ImGui::GetIO().WantCaptureKeyboard))
+        {
+            int presetSlot = -1;
+            if (key >= GLFW_KEY_1 && key <= GLFW_KEY_9)
+                presetSlot = key - GLFW_KEY_1;
+            else if (key >= GLFW_KEY_KP_1 && key <= GLFW_KEY_KP_9)
+                presetSlot = key - GLFW_KEY_KP_1;
+
+            if (presetSlot >= 0 && presetSlot < int(m_CameraPresets.size()))
+            {
+                if (mods & GLFW_MOD_SHIFT)
+                    SaveCurrentCameraToPreset(presetSlot);
+                else
+                    ApplyCameraPreset(presetSlot);
+                return true;
+            }
         }
 
         if (key == GLFW_KEY_T && action == GLFW_PRESS)
@@ -674,6 +852,11 @@ public:
         if (m_GBufferPass) m_GBufferPass->ResetBindingCache();
         if (m_LightProbePass) m_LightProbePass->ResetCaches();
         if (m_ShadowDepthPass) m_ShadowDepthPass->ResetBindingCache();
+        if (m_RtScene) m_RtScene->Invalidate();
+        if (m_RefRtao) m_RefRtao->ResetHistory();
+        if (m_AoMetricsPass) m_AoMetricsPass->ResetMetrics();
+        m_RefValid = false;
+        m_PrevViewMatrixValid = false;
         m_BindingCache.Clear();
         m_SunLight.reset();
         m_ActiveLights.clear();
@@ -692,7 +875,7 @@ public:
         using namespace std::chrono;
 
         std::unique_ptr<engine::Scene> scene = std::make_unique<engine::Scene>(GetDevice(),
-            *m_ShaderFactory, fs, m_TextureCache, nullptr, nullptr);
+            *m_ShaderFactory, fs, m_TextureCache, m_DescriptorTable, nullptr);
 
         auto startTime = high_resolution_clock::now();
 
@@ -718,12 +901,17 @@ public:
 
         m_WallclockTime = 0.f;
         m_PreviousViewsValid = false;
+        m_PrevViewMatrixValid = false;
         m_FramesSinceLoad = 0;
         m_SecondsSinceLoad = 0.f;
 
         for (auto& technique : m_AoTechniques)
             if (technique)
                 technique->ResetHistory();
+        if (m_RefRtao)
+            m_RefRtao->ResetHistory();
+        if (m_AoMetricsPass)
+            m_AoMetricsPass->ResetMetrics();
 
         for (auto light : m_Scene->GetSceneGraph()->GetLights())
         {
@@ -771,12 +959,26 @@ public:
             || string_utils::ends_with(m_CurrentSceneName, ".glb");
 
         CopyActiveCameraToFirstPerson();
+        InitCameraPresetsForScene();
 
         if (g_CameraOverride)
         {
             m_ui.ActiveSceneCamera.reset();
             m_ui.UseThirdPersonCamera = false;
             m_FirstPersonCamera.LookAt(g_CameraPosition, g_CameraTarget);
+        }
+        else if (g_CameraPresetOverride > 0)
+        {
+            ApplyCameraPreset(g_CameraPresetOverride - 1);
+        }
+        else if (!m_CameraPresets.empty())
+        {
+            // For interior / test-bed scenes (Sponza, Baffle), start right in First-Person Preset 1
+            // instead of orbiting outside the building in Third-Person.
+            std::string lowerName = std::filesystem::path(m_CurrentSceneName).filename().generic_string();
+            std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+            if (lowerName.find("sponza") != std::string::npos || lowerName.find("ao_test_baffle") != std::string::npos)
+                ApplyCameraPreset(0);
         }
 
         // Command-line lights (-sunIrradiance, -pointLight, -spotLight)
@@ -821,7 +1023,9 @@ public:
         if (m_TemporalAntiAliasingPass)
             m_TemporalAntiAliasingPass->SetJitter(m_ui.TemporalAntiAliasingJitter);
 
-        float2 pixelOffset = (m_ui.AntiAliasingMode == AntiAliasingMode::TEMPORAL ||
+        const bool pauseJitterForRef = m_ui.RefEnabled && m_ui.RefDisableJitter;
+        float2 pixelOffset = !pauseJitterForRef &&
+                             (m_ui.AntiAliasingMode == AntiAliasingMode::TEMPORAL ||
                               m_ui.AntiAliasingMode == AntiAliasingMode::DLSS) && m_TemporalAntiAliasingPass 
             ? m_TemporalAntiAliasingPass->GetCurrentPixelOffset() 
             : float2(0.f);
@@ -958,7 +1162,10 @@ public:
         for (auto& technique : m_AoTechniques)
             if (technique)
                 technique->InvalidateResources();
+        if (m_RefRtao)
+            m_RefRtao->InvalidateResources();
 
+        m_AoMetricsPass = std::make_unique<AoMetricsPass>(m_AoContext);
         m_AoDebugPass = std::make_unique<AoDebugPass>(m_AoContext);
 
         m_LightProbePass = std::make_shared<LightProbeProcessingPass>(GetDevice(), m_ShaderFactory, m_CommonPasses);
@@ -1019,16 +1226,52 @@ public:
         bool exposureResetRequired = false;
         m_AoValid = false;
 
-        ++m_FramesSinceLoad;
-        if (!g_AutoScreenshotPath.empty())
+        for (GpuTimer& timer : m_GpuTimers)
+            timer.Poll();
+        if (m_AoMetricsPass)
         {
-            if (m_AutoScreenshotTaken)
-                glfwSetWindowShouldClose(GetDeviceManager()->GetWindow(), GLFW_TRUE);
-            else if (g_AutoScreenshotSeconds > 0.f ? m_SecondsSinceLoad >= g_AutoScreenshotSeconds
-                                                   : m_FramesSinceLoad >= g_AutoScreenshotFrames)
+            m_AoMetricsPass->PollReadback(0);
+            if (m_ui.AoSplitEnabled)
+                m_AoMetricsPass->PollReadback(1);
+        }
+
+        ++m_FramesSinceLoad;
+        const bool autoCaptureEnabled = !g_AutoScreenshotPath.empty() || !g_MetricsCsvPath.empty();
+        if (autoCaptureEnabled)
+        {
+            const bool doneScreenshot = g_AutoScreenshotPath.empty() || m_AutoScreenshotTaken;
+            const bool doneMetrics = g_MetricsCsvPath.empty() || m_AutoMetricsExported;
+            if (doneScreenshot && doneMetrics)
             {
-                m_ui.ScreenshotFileName = g_AutoScreenshotPath;
-                m_AutoScreenshotTaken = true;
+                glfwSetWindowShouldClose(GetDeviceManager()->GetWindow(), GLFW_TRUE);
+            }
+            else
+            {
+                const bool timeOrFrameReached = g_AutoScreenshotSeconds > 0.f
+                    ? (m_SecondsSinceLoad >= g_AutoScreenshotSeconds)
+                    : (m_FramesSinceLoad >= g_AutoScreenshotFrames);
+                const bool refReady = !m_ui.RefEnabled || !m_RefRtao || m_ui.RefMaxSamples <= 0 || m_RefRtao->IsConverged();
+                bool techAReady = true;
+                if (m_AoTechniques[0] && m_AoTechniques[0]->GetId() == AoTechniqueId::RtaoReference)
+                {
+                    auto* rtaoA = static_cast<RtaoTechnique*>(m_AoTechniques[0].get());
+                    if (rtaoA->GetSettings().mode == RtaoTechnique::Mode::Progressive && rtaoA->GetSettings().maxSamples > 0)
+                        techAReady = rtaoA->IsConverged();
+                }
+
+                if (timeOrFrameReached && refReady && techAReady)
+                {
+                    if (!g_AutoScreenshotPath.empty() && !m_AutoScreenshotTaken)
+                    {
+                        m_ui.ScreenshotFileName = g_AutoScreenshotPath;
+                        m_AutoScreenshotTaken = true;
+                    }
+                    if (!g_MetricsCsvPath.empty() && !m_AutoMetricsExported)
+                    {
+                        m_ui.MetricsExportPath = g_MetricsCsvPath;
+                        m_AutoMetricsExported = true;
+                    }
+                }
             }
         }
         
@@ -1079,6 +1322,13 @@ public:
         m_CommandList->open();
 
         m_Scene->RefreshBuffers(m_CommandList, GetFrameIndex());
+
+        // Plan §7: build BLAS/TLAS lazily when RTAO (as Technique A/B or dedicated Reference) is active.
+        const bool needRayTracing = m_ui.RefEnabled
+            || m_ui.AoTechnique[0] == AoTechniqueId::RtaoReference
+            || (m_ui.AoSplitEnabled && m_ui.AoTechnique[1] == AoTechniqueId::RtaoReference);
+        if (needRayTracing && m_RtScene && m_RtScene->IsSupported())
+            m_RtScene->EnsureBuilt(m_CommandList, m_Scene.get(), m_ui.EnableAnimations);
 
         nvrhi::ITexture* framebufferTexture = framebuffer->getDesc().colorAttachments[0].texture;
         m_CommandList->clearTextureFloat(framebufferTexture, nvrhi::AllSubresources, nvrhi::Color(0.f));
@@ -1353,7 +1603,7 @@ public:
                 m_RenderTargets->Depth, m_RenderTargets->GBufferNormals,
                 m_RenderTargets->AoBentNormal[0],
                 m_ui.AoSplitEnabled ? m_RenderTargets->AoBentNormal[1].Get() : nullptr,
-                nullptr, // reference: stage 5
+                m_RefValid ? m_RenderTargets->AoReference.Get() : nullptr,
                 m_AoTechniques[0] ? m_AoTechniques[0]->GetDebugTexture() : nullptr,
                 (m_ui.AoSplitEnabled && m_AoTechniques[1]) ? m_AoTechniques[1]->GetDebugTexture() : nullptr,
                 m_RenderTargets->LightingDebug,
@@ -1389,6 +1639,39 @@ public:
 
         m_CommandList->close();
         GetDevice()->executeCommandList(m_CommandList);
+
+        if (!m_ui.MetricsExportPath.empty())
+        {
+            const std::string exportPath = m_ui.MetricsExportPath;
+            m_ui.MetricsExportPath.clear();
+            if (m_RefValid && m_AoMetricsPass)
+            {
+                const std::string sceneShort = std::filesystem::path(m_CurrentSceneName).filename().generic_string();
+                const uint32_t refSpp = m_RefRtao ? m_RefRtao->GetAccumulatedSamples() : 0u;
+                const int numSlots = m_ui.AoSplitEnabled ? 2 : 1;
+                bool okAll = true;
+                for (int slot = 0; slot < numSlots; ++slot)
+                {
+                    AoErrorMetrics m = m_AoMetricsPass->ReadbackSync(slot);
+                    const char* techName = GetAoTechniqueName(m_ui.AoTechnique[slot]);
+                    m_GpuTimers[slot].Poll();
+                    const float gpuMs = m_GpuTimers[slot].HasSample() ? m_GpuTimers[slot].GetSmoothedMs() : 0.f;
+                    okAll &= AoMetricsPass::AppendCsvRow(exportPath, sceneShort, techName,
+                        m_ui.AoRadiusWorld, refSpp, m_ui.MetricsRoi, gpuMs, m);
+                    if (m.valid)
+                    {
+                        log::info("AO Metrics [%s vs RTAO %u spp]: pixels=%llu meanV=%.5f/%.5f bias=%+.5f MAE=%.5f RMSE=%.5f bentErr=%.3f deg gpu=%.3f ms",
+                            techName, refSpp, (unsigned long long)m.validPixels,
+                            m.meanVTest, m.meanVRef, m.bias, m.mae, m.rmse, m.bentAngleMeanDeg, gpuMs);
+                    }
+                }
+                m_ui.MetricsExportStatus = okAll ? ("Exported to " + exportPath) : "CSV export failed";
+            }
+            else
+            {
+                m_ui.MetricsExportStatus = "No valid RTAO reference to compare";
+            }
+        }
 
         if (!m_ui.ScreenshotFileName.empty() && !g_ScreenshotWithUI) // with -screenshotUI the UI pass saves it
         {
@@ -1433,6 +1716,7 @@ public:
         }
 
         m_TemporalAntiAliasingPass->AdvanceFrame();
+        m_PrevViewMatrixValid = true;
         std::swap(m_View, m_ViewPrevious);
 
         GetDeviceManager()->SetVsyncEnabled(m_ui.EnableVsync);
@@ -1548,6 +1832,12 @@ public:
                 failed += std::string(" ") + GetAoTechniqueName(technique->GetId());
         }
 
+        if (m_RefRtao && !m_RefRtao->CreatePipelines())
+            failed += " rtao_ref";
+
+        if (m_AoMetricsPass && !m_AoMetricsPass->CreatePipelines())
+            failed += " metrics";
+
         if (m_EnvProbe && !m_EnvProbe->CreatePipelines())
             failed += " environment";
 
@@ -1557,6 +1847,17 @@ public:
     IAoTechnique* GetAoTechnique(int slot) const
     {
         return m_AoTechniques[slot].get();
+    }
+
+    bool IsRayTracingSupported() const { return m_RtScene && m_RtScene->IsSupported(); }
+    bool IsReferenceValid() const { return m_RefValid; }
+    const RtaoTechnique* GetReferenceRtao() const { return m_RefRtao.get(); }
+    const AoMetricsPass* GetMetricsPass() const { return m_AoMetricsPass.get(); }
+    float GetGpuTimeMs(int slot) const
+    {
+        if (slot < 0 || slot >= 3 || !m_GpuTimers[slot].HasSample())
+            return -1.f;
+        return m_GpuTimers[slot].GetSmoothedMs();
     }
 
     // (Re)creates the technique instance of slot A (0) or B (1) when the UI selection changed.
@@ -1581,6 +1882,7 @@ public:
                 log::warning("AO technique '%s' has no option '%s'", GetAoTechniqueName(m_AoTechniques[slot]->GetId()), key.c_str());
         }
         m_ui.AoStartupOptions[slot].clear();
+        m_GpuTimers[slot].Reset();
 
         return m_AoTechniques[slot].get();
     }
@@ -1592,12 +1894,17 @@ public:
         if (!planarView || m_RenderTargets->GetSampleCount() != 1)
             return nullptr;
 
+        auto prevPlanarView = std::dynamic_pointer_cast<PlanarView>(m_ViewPrevious);
+
         AoInputs inputs;
         inputs.depth = m_RenderTargets->Depth;
         inputs.gbufferNormals = m_RenderTargets->GBufferNormals;
         inputs.motionVectors = m_RenderTargets->MotionVectors;
         inputs.directLighting = nullptr;
         inputs.view = planarView.get();
+        inputs.prevView = prevPlanarView.get();
+        inputs.prevViewValid = m_PrevViewMatrixValid && (prevPlanarView != nullptr);
+        inputs.rtScene = m_RtScene.get();
         inputs.frameIndex = GetFrameIndex();
         inputs.radiusWorld = m_ui.AoRadiusWorld;
 
@@ -1606,8 +1913,51 @@ public:
         {
             IAoTechnique* technique = EnsureAoTechnique(slot);
             m_CommandList->beginMarker(slot == 0 ? "AO A" : "AO B");
+            const int timerSlot = m_GpuTimers[slot].Begin(m_CommandList);
             technique->Render(m_CommandList, inputs, m_RenderTargets->AoBentNormal[slot]);
+            m_GpuTimers[slot].End(m_CommandList, timerSlot);
             m_CommandList->endMarker();
+        }
+
+        // Dedicated Progressive RTAO reference + GPU error metrics (plan §7)
+        if (m_ui.RefEnabled && m_RefRtao && m_RtScene && m_RtScene->GetTLAS())
+        {
+            if (m_ui.RefResetRequested)
+            {
+                m_RefRtao->ResetHistory();
+                m_ui.RefResetRequested = false;
+            }
+            RtaoTechnique::Settings& rs = m_RefRtao->GetSettings();
+            rs.mode = RtaoTechnique::Mode::Progressive;
+            rs.raysPerFrame = m_ui.RefRaysPerFrame;
+            rs.maxSamples = m_ui.RefMaxSamples;
+            rs.seed = m_ui.RefSeed;
+            rs.normalBias = m_ui.RefNormalBias;
+            rs.alphaTest = m_ui.RefAlphaTest;
+            rs.frozen = m_ui.RefFrozen;
+
+            m_CommandList->beginMarker("AO Reference (RTAO)");
+            const int refTimer = m_GpuTimers[2].Begin(m_CommandList);
+            m_RefRtao->Render(m_CommandList, inputs, m_RenderTargets->AoReference);
+            m_GpuTimers[2].End(m_CommandList, refTimer);
+            m_CommandList->endMarker();
+
+            m_RefValid = (m_RefRtao->GetAccumulatedSamples() > 0u);
+
+            if (m_RefValid && m_AoMetricsPass)
+            {
+                for (int slot = 0; slot < numSlots; ++slot)
+                {
+                    m_AoMetricsPass->Dispatch(m_CommandList, slot, *planarView,
+                        m_RenderTargets->Depth, m_RenderTargets->GBufferNormals,
+                        m_RenderTargets->AoBentNormal[slot], m_RenderTargets->AoReference,
+                        m_ui.MetricsRoi);
+                }
+            }
+        }
+        else
+        {
+            m_RefValid = false;
         }
 
         m_AoValid = true;
@@ -1856,7 +2206,7 @@ public:
     }
 
 private:
-    static bool TechniqueCombo(const char* label, AoTechniqueId& id)
+    static bool TechniqueCombo(const char* label, AoTechniqueId& id, bool rtSupported)
     {
         bool changed = false;
         if (ImGui::BeginCombo(label, GetAoTechniqueName(id)))
@@ -1864,9 +2214,12 @@ private:
             for (int n = 0; n < int(AoTechniqueId::Count); n++)
             {
                 AoTechniqueId candidate = AoTechniqueId(n);
-                bool available = IsAoTechniqueAvailable(candidate);
+                bool available = IsAoTechniqueAvailable(candidate, rtSupported);
                 ImGui::BeginDisabled(!available);
-                std::string itemLabel = std::string(GetAoTechniqueName(candidate)) + (available ? "" : "  (later stage)");
+                const char* suffix = "";
+                if (!available)
+                    suffix = (candidate == AoTechniqueId::RtaoReference) ? "  (no RT support)" : "  (later stage)";
+                std::string itemLabel = std::string(GetAoTechniqueName(candidate)) + suffix;
                 if (ImGui::Selectable(itemLabel.c_str(), candidate == id))
                 {
                     id = candidate;
@@ -1885,6 +2238,10 @@ private:
         if (!technique || technique->GetId() != m_ui.AoTechnique[slot])
             return;
 
+        const float gpuMs = m_app->GetGpuTimeMs(slot);
+        if (gpuMs >= 0.f)
+            ImGui::TextDisabled("GPU time: %.3f ms", gpuMs);
+
         ImGui::PushID(slot);
         if (ImGui::TreeNodeEx(slot == 0 ? "Parameters A" : "Parameters B", ImGuiTreeNodeFlags_DefaultOpen))
         {
@@ -1892,6 +2249,104 @@ private:
             ImGui::TreePop();
         }
         ImGui::PopID();
+    }
+
+    // Plan §7: dedicated Progressive RTAO reference + live error metrics + CSV export
+    void BuildReferenceMetricsSection()
+    {
+        const bool rtSupported = m_app->IsRayTracingSupported();
+        if (!rtSupported)
+        {
+            ImGui::TextColored(ImVec4(1.f, 0.5f, 0.3f, 1.f), "RayQuery is not supported by this device.");
+            return;
+        }
+
+        ImGui::Checkbox("Enable RTAO reference", &m_ui.RefEnabled);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Runs a dedicated Progressive RTAO reference pass for diff views (5/6) and live error metrics.\n"
+                "Stops tracing automatically once target samples are reached.");
+
+        if (!m_ui.RefEnabled)
+            return;
+
+        ImGui::SliderInt("Ref rays / frame", &m_ui.RefRaysPerFrame, 1, 32);
+        if (ImGui::InputInt("Ref target spp (0=inf)", &m_ui.RefMaxSamples, 64, 256))
+            m_ui.RefMaxSamples = std::max(0, m_ui.RefMaxSamples);
+
+        int seedInt = int(m_ui.RefSeed);
+        if (ImGui::InputInt("Ref RNG seed", &seedInt))
+            m_ui.RefSeed = uint32_t(std::max(0, seedInt));
+
+        ImGui::DragFloat("Ref normal bias (m)", &m_ui.RefNormalBias, 0.0002f, 0.f, 0.05f, "%.4f");
+        ImGui::Checkbox("Ref alpha test (foliage/cutouts)", &m_ui.RefAlphaTest);
+        ImGui::Checkbox("Pause TAA jitter for reference", &m_ui.RefDisableJitter);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Keeps camera pixel jitter at 0 while the reference is enabled so accumulated reference\n"
+                "edges align pixel-for-pixel with single-frame AO outputs.");
+        const bool taaJitterActive = !m_ui.RefDisableJitter
+            && (m_ui.AntiAliasingMode == AntiAliasingMode::TEMPORAL || m_ui.AntiAliasingMode == AntiAliasingMode::DLSS);
+        if (taaJitterActive)
+            ImGui::TextColored(ImVec4(1.f, 0.75f, 0.25f, 1.f), "Warning: TAA jitter active; reference edges will not align with single-frame AO.");
+        ImGui::Checkbox("Freeze reference", &m_ui.RefFrozen);
+        ImGui::SameLine();
+        if (ImGui::Button("Reset reference"))
+            m_ui.RefResetRequested = true;
+
+        if (const RtaoTechnique* ref = m_app->GetReferenceRtao())
+        {
+            const float refMs = m_app->GetGpuTimeMs(2);
+            if (m_ui.RefMaxSamples > 0)
+                ImGui::Text("Progress: %u / %d spp%s (%.2f ms)", ref->GetAccumulatedSamples(), m_ui.RefMaxSamples,
+                    ref->IsConverged() ? " [converged]" : "", refMs >= 0.f ? refMs : 0.f);
+            else
+                ImGui::Text("Progress: %u spp (%.2f ms)", ref->GetAccumulatedSamples(), refMs >= 0.f ? refMs : 0.f);
+        }
+
+        if (ImGui::TreeNode("Screen ROI"))
+        {
+            ImGui::Checkbox("Enable ROI", &m_ui.MetricsRoi.enabled);
+            if (m_ui.MetricsRoi.enabled)
+            {
+                ImGui::SliderFloat("X0", &m_ui.MetricsRoi.minX, 0.f, 1.f, "%.3f");
+                ImGui::SliderFloat("Y0", &m_ui.MetricsRoi.minY, 0.f, 1.f, "%.3f");
+                ImGui::SliderFloat("X1", &m_ui.MetricsRoi.maxX, 0.f, 1.f, "%.3f");
+                ImGui::SliderFloat("Y1", &m_ui.MetricsRoi.maxY, 0.f, 1.f, "%.3f");
+            }
+            ImGui::TreePop();
+        }
+
+        const AoMetricsPass* mp = m_app->GetMetricsPass();
+        if (m_app->IsReferenceValid() && mp)
+        {
+            const int numSlots = m_ui.AoSplitEnabled ? 2 : 1;
+            for (int slot = 0; slot < numSlots; ++slot)
+            {
+                const AoErrorMetrics& m = mp->GetMetrics(slot);
+                const char* name = GetAoTechniqueName(m_ui.AoTechnique[slot]);
+                const float gpuMs = m_app->GetGpuTimeMs(slot);
+                ImGui::Separator();
+                ImGui::Text("%s (%s):", slot == 0 ? "Tech A" : "Tech B", name);
+                if (m.valid)
+                {
+                    ImGui::Text("  V bias: %+.5f | MAE: %.5f | RMSE: %.5f", m.bias, m.mae, m.rmse);
+                    ImGui::Text("  Bent err: %.2f deg | Mean V: %.4f / %.4f", m.bentAngleMeanDeg, m.meanVTest, m.meanVRef);
+                    ImGui::TextDisabled("  Pixels: %llu | GPU: %.3f ms", (unsigned long long)m.validPixels, gpuMs >= 0.f ? gpuMs : 0.f);
+                }
+                else
+                {
+                    ImGui::TextDisabled("  Waiting for readback...");
+                }
+            }
+
+            if (ImGui::Button("Export CSV..."))
+            {
+                std::string fileName;
+                if (FileDialog(false, "CSV files\0*.csv\0All files\0*.*\0\0", fileName))
+                    m_ui.MetricsExportPath = fileName;
+            }
+            if (!m_ui.MetricsExportStatus.empty())
+                ImGui::TextDisabled("%s", m_ui.MetricsExportStatus.c_str());
+        }
     }
 
     static ImVec4 ShaderStateColor(ShaderHotReload::State state)
@@ -2171,12 +2626,55 @@ private:
         if (!m_ui.UseDeferredShading)
             ImGui::TextColored(ImVec4(1.f, 0.6f, 0.2f, 1.f), "AO runs in the deferred path only (no MSAA).");
 
+        // Camera presets (keys 1..N; Shift+1..N saves current view to slot)
+        const std::vector<CameraPreset>& presets = m_app->GetCameraPresets();
+        if (!presets.empty())
+        {
+            ImGui::TextUnformatted("Camera:");
+            const int activePreset = m_app->GetActiveCameraPreset();
+            for (int i = 0; i < int(presets.size()); ++i)
+            {
+                ImGui::SameLine();
+                const bool isActive = (i == activePreset);
+                if (isActive)
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.25f, 0.55f, 0.85f, 1.f));
+                char label[16];
+                snprintf(label, sizeof(label), "%d##cam", i + 1);
+                if (ImGui::SmallButton(label))
+                    m_app->ApplyCameraPreset(i);
+                if (isActive)
+                    ImGui::PopStyleColor();
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("[%d] %s\n%s\n(Key %d: jump | Shift+%d: save current view)",
+                        i + 1, presets[i].name.c_str(), presets[i].description.c_str(), i + 1, i + 1);
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Copy"))
+            {
+                dm::double3 pos, dir;
+                m_app->GetCameraPose(pos, dir);
+                dm::double3 target = pos + dir * 5.0;
+                char buf[192];
+                snprintf(buf, sizeof(buf), "-camera %.2f %.2f %.2f %.2f %.2f %.2f",
+                    pos.x, pos.y, pos.z, target.x, target.y, target.z);
+                ImGui::SetClipboardText(buf);
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Copy current camera as '-camera px py pz tx ty tz' CLI args.");
+            if (activePreset >= 0 && activePreset < int(presets.size()))
+                ImGui::TextDisabled("  [%d] %s  (Shift+1..%d to save)", activePreset + 1, presets[activePreset].name.c_str(), int(presets.size()));
+            else
+                ImGui::TextDisabled("  Keys 1..%d: jump | Shift+1..%d: save view", int(presets.size()), int(presets.size()));
+            ImGui::Separator();
+        }
+
         ImGui::DragFloat("Radius (world)", &m_ui.AoRadiusWorld, 0.01f, 0.01f, 10.f, "%.2f");
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("World-space AO radius, shared by every technique.");
 
+        const bool rtSupported = m_app->IsRayTracingSupported();
         ImGui::Separator();
-        TechniqueCombo("Technique A", m_ui.AoTechnique[0]);
+        TechniqueCombo("Technique A", m_ui.AoTechnique[0], rtSupported);
         TechniqueParameters(0);
 
         ImGui::Separator();
@@ -2184,7 +2682,7 @@ private:
         if (m_ui.AoSplitEnabled)
         {
             ImGui::SliderFloat("Split position", &m_ui.AoSplitPosition, 0.f, 1.f);
-            TechniqueCombo("Technique B", m_ui.AoTechnique[1]);
+            TechniqueCombo("Technique B", m_ui.AoTechnique[1], rtSupported);
             TechniqueParameters(1);
         }
 
@@ -2194,9 +2692,9 @@ private:
             for (int n = 0; n < int(AoDebugView::Count); n++)
             {
                 AoDebugView view = AoDebugView(n);
-                bool available = !AoDebugViewNeedsReference(view); // reference arrives with RTAO (stage 5)
+                bool available = !AoDebugViewNeedsReference(view) || m_app->IsReferenceValid();
                 ImGui::BeginDisabled(!available);
-                std::string itemLabel = std::string(GetAoDebugViewName(view)) + (available ? "" : "  (needs RTAO reference)");
+                std::string itemLabel = std::string(GetAoDebugViewName(view)) + (available ? "" : "  (enable RTAO reference)");
                 if (ImGui::Selectable(itemLabel.c_str(), view == m_ui.AoView))
                     m_ui.AoView = view;
                 ImGui::EndDisabled();
@@ -2234,7 +2732,13 @@ private:
         }
 
         ImGui::Separator();
-        if (ImGui::CollapsingHeader("Lighting (bent normals)", ImGuiTreeNodeFlags_DefaultOpen))
+        if (ImGui::CollapsingHeader("Reference (RTAO) & Metrics", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            ImGui::PushID("RefMetrics");
+            BuildReferenceMetricsSection();
+            ImGui::PopID();
+        }
+        if (ImGui::CollapsingHeader("Lighting (bent normals)"))
         {
             ImGui::PushID("Lighting");
             BuildLightingSection();
@@ -2258,6 +2762,16 @@ private:
         ImGui::End();
 
         BuildShaderErrorWindow(fontSize, width);
+
+        if (m_ui.RefEnabled && m_ui.MetricsRoi.enabled)
+        {
+            const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
+            const float x0 = std::min(m_ui.MetricsRoi.minX, m_ui.MetricsRoi.maxX) * displaySize.x;
+            const float y0 = std::min(m_ui.MetricsRoi.minY, m_ui.MetricsRoi.maxY) * displaySize.y;
+            const float x1 = std::max(m_ui.MetricsRoi.minX, m_ui.MetricsRoi.maxX) * displaySize.x;
+            const float y1 = std::max(m_ui.MetricsRoi.minY, m_ui.MetricsRoi.maxY) * displaySize.y;
+            ImGui::GetForegroundDrawList()->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), IM_COL32(80, 240, 120, 220), 0.f, 0, 2.f);
+        }
 
         if (m_ui.AoSplitEnabled)
         {
@@ -2338,12 +2852,15 @@ protected:
             ImGui::Text("%.3f ms/frame (%.1f FPS)", frameTime * 1e3, 1.0 / frameTime);
 
         const std::string sceneDir = m_app->GetSceneDir().generic_string();
+        const std::string mediaDirPrefix = m_app->GetMediaDir().generic_string() + "/";
         
-        auto getRelativePath = [&sceneDir](std::string const& name)
+        auto getRelativePath = [&sceneDir, &mediaDirPrefix](std::string const& name)
         {
-            return donut::string_utils::starts_with(name, sceneDir)
-                ? name.c_str() + sceneDir.size()
-                : name.c_str();
+            if (donut::string_utils::starts_with(name, sceneDir))
+                return name.c_str() + sceneDir.size();
+            if (donut::string_utils::starts_with(name, mediaDirPrefix))
+                return name.c_str() + mediaDirPrefix.size();
+            return name.c_str();
         };
 
         const std::string currentScene = m_app->GetCurrentSceneName();
@@ -2627,6 +3144,44 @@ bool ProcessCommandLine(int argc, const char* const* argv, DeviceCreationParamet
         {
             g_DisableShaderWatch = true;
         }
+        else if (!strcmp(argv[i], "-noTaa"))
+        {
+            ui.AntiAliasingMode = AntiAliasingMode::NONE;
+        }
+        else if (!strcmp(argv[i], "-refSamples") && i + 1 < argc)
+        {
+            ui.RefEnabled = true;
+            ui.RefMaxSamples = std::max(0, std::stoi(argv[++i]));
+        }
+        else if (!strcmp(argv[i], "-refRaysPerFrame") && i + 1 < argc)
+        {
+            ui.RefRaysPerFrame = std::clamp(std::stoi(argv[++i]), 1, 64);
+        }
+        else if (!strcmp(argv[i], "-refSeed") && i + 1 < argc)
+        {
+            ui.RefSeed = uint32_t(std::max(0, std::stoi(argv[++i])));
+        }
+        else if (!strcmp(argv[i], "-refBias") && i + 1 < argc)
+        {
+            ui.RefNormalBias = std::max(0.f, std::stof(argv[++i]));
+        }
+        else if (!strcmp(argv[i], "-refAlphaTest") && i + 1 < argc)
+        {
+            ui.RefAlphaTest = std::stoi(argv[++i]) != 0;
+        }
+        else if (!strcmp(argv[i], "-roi") && i + 4 < argc)
+        {
+            ui.MetricsRoi.enabled = true;
+            ui.MetricsRoi.minX = std::stof(argv[i + 1]);
+            ui.MetricsRoi.minY = std::stof(argv[i + 2]);
+            ui.MetricsRoi.maxX = std::stof(argv[i + 3]);
+            ui.MetricsRoi.maxY = std::stof(argv[i + 4]);
+            i += 4;
+        }
+        else if (!strcmp(argv[i], "-metricsCsv") && i + 1 < argc)
+        {
+            g_MetricsCsvPath = argv[++i];
+        }
         // Environment and lights (plan §5)
         else if (!strcmp(argv[i], "-env") && i + 1 < argc)
         {
@@ -2684,6 +3239,10 @@ bool ProcessCommandLine(int argc, const char* const* argv, DeviceCreationParamet
             g_CameraTarget = float3(std::stof(argv[i + 4]), std::stof(argv[i + 5]), std::stof(argv[i + 6]));
             i += 6;
         }
+        else if (!strcmp(argv[i], "-camPreset") && i + 1 < argc)
+        {
+            g_CameraPresetOverride = std::max(1, std::stoi(argv[++i]));
+        }
         else if (argv[i][0] != '-')
         {
             sceneName = argv[i];
@@ -2713,6 +3272,7 @@ int main(int __argc, const char* const* __argv)
     deviceParams.vsyncEnabled = true;
     deviceParams.enablePerMonitorDPI = true;
     deviceParams.supportExplicitDisplayScaling = true;
+    deviceParams.enableRayTracingExtensions = true;
     
 #if DONUT_WITH_DLSS && DONUT_WITH_VULKAN
     if (api == nvrhi::GraphicsAPI::VULKAN)

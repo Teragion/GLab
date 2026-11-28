@@ -105,6 +105,17 @@ lpfloat AoLab_DepthMIPFilter(lpfloat depth0, lpfloat depth1, lpfloat depth2, lpf
     return XeGTAO_DepthMIPFilter(depth0, depth1, depth2, depth3, g_GTAOConsts);
 }
 
+// Donut uses reverse-Z with an infinite far plane: DepthUnpackConsts = (-zNear, 0).
+// For sky pixels (rawDepth == 0), (-zNear) / (0.0 - 0.0) evaluates to -INF, which XeGTAO_ClampDepth
+// clamps to 0.0 (camera origin) instead of far away — turning sky into a solid occluder at (0,0,0)
+// for any surface closer than effectRadius. Clamp sky to a large finite depth safe for both FP16 and FP32.
+lpfloat AoLab_LinearizeWorkingDepth(float rawDepth)
+{
+    if (rawDepth <= 0.0)
+        return (lpfloat)65000.0;
+    return XeGTAO_ClampDepth(XeGTAO_ScreenSpaceToViewSpaceDepth(rawDepth, g_GTAOConsts));
+}
+
 [numthreads(8, 8, 1)] // each thread handles a 2x2 block: dispatch (w + 15) / 16, (h + 15) / 16
 void CSPrefilterDepths16x16(uint2 dispatchThreadID : SV_DispatchThreadID, uint2 groupThreadID : SV_GroupThreadID)
 {
@@ -112,10 +123,10 @@ void CSPrefilterDepths16x16(uint2 dispatchThreadID : SV_DispatchThreadID, uint2 
     const uint2 baseCoord = dispatchThreadID;
     const uint2 pixCoord = baseCoord * 2;
     float4 depths4 = t_RawDepth.GatherRed(s_PointClamp, float2(pixCoord * g_GTAOConsts.ViewportPixelSize), int2(1, 1));
-    lpfloat depth0 = XeGTAO_ClampDepth(XeGTAO_ScreenSpaceToViewSpaceDepth(depths4.w, g_GTAOConsts));
-    lpfloat depth1 = XeGTAO_ClampDepth(XeGTAO_ScreenSpaceToViewSpaceDepth(depths4.z, g_GTAOConsts));
-    lpfloat depth2 = XeGTAO_ClampDepth(XeGTAO_ScreenSpaceToViewSpaceDepth(depths4.x, g_GTAOConsts));
-    lpfloat depth3 = XeGTAO_ClampDepth(XeGTAO_ScreenSpaceToViewSpaceDepth(depths4.y, g_GTAOConsts));
+    lpfloat depth0 = AoLab_LinearizeWorkingDepth(depths4.w);
+    lpfloat depth1 = AoLab_LinearizeWorkingDepth(depths4.z);
+    lpfloat depth2 = AoLab_LinearizeWorkingDepth(depths4.x);
+    lpfloat depth3 = AoLab_LinearizeWorkingDepth(depths4.y);
     u_DepthMIP0[pixCoord + uint2(0, 0)] = depth0;
     u_DepthMIP0[pixCoord + uint2(1, 0)] = depth1;
     u_DepthMIP0[pixCoord + uint2(0, 1)] = depth2;

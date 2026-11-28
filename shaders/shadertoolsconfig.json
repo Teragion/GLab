@@ -1,0 +1,13 @@
+{
+  "root": true,
+  "hlsl.additionalIncludeDirectories": [
+    ".",
+    "../external/donut/include"
+  ],
+  "hlsl.preprocessorDefinitions": {
+    "TARGET_D3D12": "1",
+    "MODE": "2",
+    "SOURCE": "1",
+    "XEGTAO_FP32": "1"
+  }
+}
