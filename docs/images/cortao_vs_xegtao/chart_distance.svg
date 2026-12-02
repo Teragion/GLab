@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 380" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="12">
+<rect width="640" height="380" fill="#ffffff"/>
+<text x="16.0" y="24.0" font-size="15" fill="#191919" text-anchor="start" font-weight="600">相机距离 vs 复现的遮蔽量：地面上的球（R = 0.5 m，单帧）</text>
+<line x1="80.0" y1="300.0" x2="610.0" y2="300.0" stroke="#e6e6e6" stroke-width="1"/>
+<text x="74.0" y="304.0" font-size="11" fill="#666666" text-anchor="end" font-weight="400">0.0</text>
+<line x1="80.0" y1="214.3" x2="610.0" y2="214.3" stroke="#e6e6e6" stroke-width="1"/>
+<text x="74.0" y="218.3" font-size="11" fill="#666666" text-anchor="end" font-weight="400">0.5</text>
+<line x1="80.0" y1="128.6" x2="610.0" y2="128.6" stroke="#e6e6e6" stroke-width="1"/>
+<text x="74.0" y="132.6" font-size="11" fill="#666666" text-anchor="end" font-weight="400">1.0</text>
+<line x1="130.3" y1="60.0" x2="130.3" y2="300.0" stroke="#f0f0f0" stroke-width="1"/>
+<text x="130.3" y="316.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="400">0.5</text>
+<line x1="286.5" y1="60.0" x2="286.5" y2="300.0" stroke="#f0f0f0" stroke-width="1"/>
+<text x="286.5" y="316.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="400">1</text>
+<line x1="442.8" y1="60.0" x2="442.8" y2="300.0" stroke="#f0f0f0" stroke-width="1"/>
+<text x="442.8" y="316.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="400">2</text>
+<line x1="599.0" y1="60.0" x2="599.0" y2="300.0" stroke="#f0f0f0" stroke-width="1"/>
+<text x="599.0" y="316.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="400">4</text>
+<line x1="80.0" y1="300.0" x2="610.0" y2="300.0" stroke="#bdbdbd" stroke-width="1"/>
+<text x="345.0" y="334.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">相机到球-地面接触点的距离（m，对数）</text>
+<text x="36.0" y="180.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400" transform="rotate(-90 36 180.0)">Σ(1−V) / Σ(1−V参考)</text>
+<line x1="80.0" y1="128.6" x2="610.0" y2="128.6" stroke="#9e9e9e" stroke-width="1" stroke-dasharray="5 4"/>
+<polyline points="113.0,58.5 193.4,133.8 284.8,143.4 349.6,138.7 441.0,131.6 505.9,130.7 597.3,129.2" fill="none" stroke="#257de0" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="113.0" cy="58.5" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>XeGTAO 0.46 m: occlusion ratio 1.41, MAE 0.159</title></circle>
+<circle cx="193.4" cy="133.8" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>XeGTAO 0.66 m: occlusion ratio 0.97, MAE 0.062</title></circle>
+<circle cx="284.8" cy="143.4" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>XeGTAO 0.99 m: occlusion ratio 0.91, MAE 0.031</title></circle>
+<circle cx="349.6" cy="138.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>XeGTAO 1.32 m: occlusion ratio 0.94, MAE 0.016</title></circle>
+<circle cx="441.0" cy="131.6" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>XeGTAO 1.98 m: occlusion ratio 0.98, MAE 0.006</title></circle>
+<circle cx="505.9" cy="130.7" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>XeGTAO 2.65 m: occlusion ratio 0.99, MAE 0.004</title></circle>
+<circle cx="597.3" cy="129.2" r="4.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>XeGTAO 3.97 m: occlusion ratio 1.00, MAE 0.002</title></circle>
+<polyline points="113.0,299.9 193.4,299.7 284.8,253.0 349.6,181.8 441.0,135.9 505.9,130.8 597.3,129.2" fill="none" stroke="#f47230" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="113.0" cy="299.9" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>CORTAO 0.46 m: occlusion ratio 0.00, MAE 0.136</title></circle>
+<circle cx="193.4" cy="299.7" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>CORTAO 0.66 m: occlusion ratio 0.00, MAE 0.106</title></circle>
+<circle cx="284.8" cy="253.0" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>CORTAO 0.99 m: occlusion ratio 0.27, MAE 0.054</title></circle>
+<circle cx="349.6" cy="181.8" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>CORTAO 1.32 m: occlusion ratio 0.69, MAE 0.026</title></circle>
+<circle cx="441.0" cy="135.9" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>CORTAO 1.98 m: occlusion ratio 0.96, MAE 0.006</title></circle>
+<circle cx="505.9" cy="130.8" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>CORTAO 2.65 m: occlusion ratio 0.99, MAE 0.004</title></circle>
+<circle cx="597.3" cy="129.2" r="4.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>CORTAO 3.97 m: occlusion ratio 1.00, MAE 0.002</title></circle>
+<polyline points="113.0,285.6 193.4,210.6 284.8,150.4 349.6,136.5 441.0,131.7 505.9,130.8 597.3,129.2" fill="none" stroke="#00b894" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="113.0" cy="285.6" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>CORTAO refCap 0.46 m: occlusion ratio 0.08, MAE 0.125</title></circle>
+<circle cx="193.4" cy="210.6" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>CORTAO refCap 0.66 m: occlusion ratio 0.52, MAE 0.052</title></circle>
+<circle cx="284.8" cy="150.4" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>CORTAO refCap 0.99 m: occlusion ratio 0.87, MAE 0.020</title></circle>
+<circle cx="349.6" cy="136.5" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>CORTAO refCap 1.32 m: occlusion ratio 0.95, MAE 0.011</title></circle>
+<circle cx="441.0" cy="131.7" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>CORTAO refCap 1.98 m: occlusion ratio 0.98, MAE 0.005</title></circle>
+<circle cx="505.9" cy="130.8" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>CORTAO refCap 2.65 m: occlusion ratio 0.99, MAE 0.004</title></circle>
+<circle cx="597.3" cy="129.2" r="4.5" fill="#00b894" stroke="#ffffff" stroke-width="2"><title>CORTAO refCap 3.97 m: occlusion ratio 1.00, MAE 0.002</title></circle>
+<line x1="466.8" y1="60.0" x2="466.8" y2="300.0" stroke="#f47230" stroke-width="1" stroke-dasharray="4 4"/>
+<text x="462.8" y="290.0" font-size="11" fill="#666666" text-anchor="end" font-weight="400">CORTAO 0.2 cap 达到 R（z≈2.2 m）</text>
+<rect x="90" y="351" width="14" height="10" rx="2" fill="#257de0"/>
+<text x="110.0" y="360.0" font-size="12" fill="#191919" text-anchor="start" font-weight="400">XeGTAO</text>
+<rect x="240" y="351" width="14" height="10" rx="2" fill="#f47230"/>
+<text x="260.0" y="360.0" font-size="12" fill="#191919" text-anchor="start" font-weight="400">CORTAO</text>
+<rect x="390" y="351" width="14" height="10" rx="2" fill="#00b894"/>
+<text x="410.0" y="360.0" font-size="12" fill="#191919" text-anchor="start" font-weight="400">CORTAO refCap</text>
+</svg>

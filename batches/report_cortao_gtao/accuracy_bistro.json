@@ -1,0 +1,94 @@
+{
+  "output": "out/report/accuracy_bistro",
+  "outputs": [
+    "lit",
+    "visibility",
+    "bentNormal",
+    "diff"
+  ],
+  "warmupFrames": 60,
+  "base": "../../presets/bistro_base.json",
+  "runs": [
+    {
+      "name": "cafe_corner",
+      "camera": {
+        "preset": 1
+      }
+    },
+    {
+      "name": "elevated_street",
+      "camera": {
+        "preset": 2
+      }
+    },
+    {
+      "name": "long_street",
+      "camera": {
+        "preset": 3
+      }
+    },
+    {
+      "name": "dining_room",
+      "camera": {
+        "preset": 4
+      }
+    },
+    {
+      "name": "bar_counter",
+      "camera": {
+        "preset": 5
+      }
+    },
+    {
+      "name": "door_to_terrace",
+      "camera": {
+        "preset": 6
+      }
+    }
+  ],
+  "variants": [
+    {
+      "name": "xegtao",
+      "techniqueA": {
+        "id": "xegtao"
+      }
+    },
+    {
+      "name": "xegtao_gt",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "preset": 1
+        }
+      }
+    },
+    {
+      "name": "cortao",
+      "techniqueA": {
+        "id": "cortao"
+      }
+    },
+    {
+      "name": "cortao_refcap",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "refCap": 1
+        }
+      }
+    },
+    {
+      "name": "rtao_ref",
+      "techniqueA": {
+        "id": "rtao",
+        "options": {
+          "mode": 0,
+          "maxSamples": 256,
+          "raysPerFrame": 8,
+          "alphaTest": 1,
+          "temporalNoise": null
+        }
+      }
+    }
+  ]
+}

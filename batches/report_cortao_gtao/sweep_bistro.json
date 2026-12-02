@@ -1,0 +1,424 @@
+{
+  "output": "out/report/sweep_bistro",
+  "outputs": [
+    "visibility"
+  ],
+  "warmupFrames": 30,
+  "base": "../../presets/bistro_base.json",
+  "runs": [
+    {
+      "name": "cafe_corner",
+      "camera": {
+        "preset": 1
+      }
+    },
+    {
+      "name": "dining_room",
+      "camera": {
+        "preset": 4
+      }
+    },
+    {
+      "name": "bar_counter",
+      "camera": {
+        "preset": 5
+      }
+    }
+  ],
+  "variants": [
+    {
+      "name": "xe_default",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {}
+      }
+    },
+    {
+      "name": "xe_q0",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "quality": 0
+        }
+      }
+    },
+    {
+      "name": "xe_q1",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "quality": 1
+        }
+      }
+    },
+    {
+      "name": "xe_q3",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "quality": 3
+        }
+      }
+    },
+    {
+      "name": "xe_dn0",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "denoisePasses": 0
+        }
+      }
+    },
+    {
+      "name": "xe_dn2",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "denoisePasses": 2
+        }
+      }
+    },
+    {
+      "name": "xe_dn3",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "denoisePasses": 3
+        }
+      }
+    },
+    {
+      "name": "xe_gt",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "preset": 1
+        }
+      }
+    },
+    {
+      "name": "xe_rm1",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "radiusMultiplier": 1.0
+        }
+      }
+    },
+    {
+      "name": "xe_fp1",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "finalValuePower": 1.0
+        }
+      }
+    },
+    {
+      "name": "xe_fr01",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "falloffRange": 0.1
+        }
+      }
+    },
+    {
+      "name": "xe_thin03",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "thinOccluderCompensation": 0.3
+        }
+      }
+    },
+    {
+      "name": "xe_thin07",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "thinOccluderCompensation": 0.7
+        }
+      }
+    },
+    {
+      "name": "xe_sdp1",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "sampleDistributionPower": 1.0
+        }
+      }
+    },
+    {
+      "name": "xe_mipfar",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "depthMipSource": 1
+        }
+      }
+    },
+    {
+      "name": "xe_mipnear",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "depthMipSource": 2
+        }
+      }
+    },
+    {
+      "name": "xe_slice_vt",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "sliceMode": 1
+        }
+      }
+    },
+    {
+      "name": "xe_slice_jac",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "sliceMode": 2
+        }
+      }
+    },
+    {
+      "name": "xe_discard",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "screenBounds": 1
+        }
+      }
+    },
+    {
+      "name": "xe_fp32",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "fp32": 1
+        }
+      }
+    },
+    {
+      "name": "co_default",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {}
+      }
+    },
+    {
+      "name": "co_s4",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "samples": 4
+        }
+      }
+    },
+    {
+      "name": "co_s8",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "samples": 8
+        }
+      }
+    },
+    {
+      "name": "co_s32",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "samples": 32
+        }
+      }
+    },
+    {
+      "name": "co_r8",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "rays": 8
+        }
+      }
+    },
+    {
+      "name": "co_r32",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "rays": 32
+        }
+      }
+    },
+    {
+      "name": "co_s8r8",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "samples": 8,
+          "rays": 8
+        }
+      }
+    },
+    {
+      "name": "co_nolut",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "lut": 0
+        }
+      }
+    },
+    {
+      "name": "co_filt0",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "filter": 0
+        }
+      }
+    },
+    {
+      "name": "co_filt1",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "filter": 1
+        }
+      }
+    },
+    {
+      "name": "co_st",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "spatialPasses": 1,
+          "temporal": 1
+        }
+      }
+    },
+    {
+      "name": "co_cap01",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "screenRatio": 0.1
+        }
+      }
+    },
+    {
+      "name": "co_cap05",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "screenRatio": 0.5
+        }
+      }
+    },
+    {
+      "name": "co_refcap",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "refCap": 1
+        }
+      }
+    },
+    {
+      "name": "co_screenonly",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "worldRadius": 0
+        }
+      }
+    },
+    {
+      "name": "co_bfb0",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "backfaceBoost": 0.0
+        }
+      }
+    },
+    {
+      "name": "co_bfb1",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "backfaceBoost": 1.0
+        }
+      }
+    },
+    {
+      "name": "co_bft_m1",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "backfaceThreshold": -1.0
+        }
+      }
+    },
+    {
+      "name": "co_bft1",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "backfaceThreshold": 1.0
+        }
+      }
+    },
+    {
+      "name": "co_slope1",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "maxSlope": 1.0
+        }
+      }
+    },
+    {
+      "name": "co_slope16",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "maxSlope": 16.0
+        }
+      }
+    },
+    {
+      "name": "co_mip_m8",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "mipBias": -8.0
+        }
+      }
+    },
+    {
+      "name": "co_mip_m2",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "mipBias": -2.0
+        }
+      }
+    },
+    {
+      "name": "co_mip0",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "mipBias": 0.0
+        }
+      }
+    }
+  ]
+}

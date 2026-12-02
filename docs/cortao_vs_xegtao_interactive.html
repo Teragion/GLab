@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CORTAO vs XeGTAO：半径与薄遮挡体（交互说明）</title>
+<style>
+  :root { --fg:#1d1d1f; --mut:#666; --bg:#fbfbfa; --card:#fff; --line:#ddd; --xe:#2f6db3; --co:#c66a12; --gt:#2e8b57; }
+  body { margin:0; font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif; color:var(--fg); background:var(--bg); }
+  main { max-width:1060px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { font-size:24px; margin:0 0 4px; }
+  h2 { font-size:19px; margin:34px 0 6px; }
+  p.lead { color:var(--mut); margin:0 0 18px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px 18px; margin:14px 0; }
+  .ctl { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:8px 22px; margin-bottom:10px; }
+  .ctl label { display:flex; flex-direction:column; font-size:13px; color:var(--mut); }
+  .ctl label span b { color:var(--fg); font-variant-numeric:tabular-nums; }
+  input[type=range] { width:100%; }
+  canvas { width:100%; display:block; border-radius:6px; background:#fff; }
+  .legend { display:flex; gap:18px; flex-wrap:wrap; font-size:13px; margin:8px 0 0; }
+  .legend i { display:inline-block; width:22px; height:3px; vertical-align:middle; margin-right:6px; }
+  .nums { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:10px; }
+  .num { border:1px solid var(--line); border-radius:8px; padding:8px 12px; }
+  .num .k { font-size:12px; color:var(--mut); }
+  .num .v { font-size:22px; font-variant-numeric:tabular-nums; }
+  .note { font-size:13px; color:var(--mut); }
+  code { background:#f1f1ef; padding:0 4px; border-radius:4px; }
+</style>
+</head>
+<body>
+<main>
+<h1>CORTAO vs XeGTAO：两个需要动手看的技术点</h1>
+<p class="lead">配合 <code>docs/cortao_vs_xegtao_report.md</code>。公式取自 AO Lab 中的实现（<code>shaders/cortao/CORTAOParameters.h</code>、<code>CORTAOMainPass.h</code>、<code>shaders/xegtao/XeGTAO.hlsli</code>）。</p>
+
+<h2>1. 有效半径与屏幕半径随深度的变化</h2>
+<p class="note">CORTAO（GLab 的 world-space 半径模式）：<code>r = min(R, k·z)</code>，<code>k = m / √(m²+1)</code>，<code>m = 2·tan(fov/2)·screenRatio</code>。
+XeGTAO：<code>r = R·radiusMultiplier</code>，从 <code>(1−falloffRange)·r</code> 开始线性衰减；屏幕半径 &lt; 1.3 px 时直接返回 V = 1，&lt; 10 px 时 V 额外加最多 0.05。
+虚线是 RTAO / 解析参考使用的硬截断半径 R。</p>
+<div class="card">
+  <div class="ctl">
+    <label><span>共享半径 R = <b id="vR"></b> m</span><input id="R" type="range" min="0.1" max="3" step="0.05" value="0.5"></label>
+    <label><span>CORTAO screenRatio = <b id="vRatio"></b>（默认 0.2，refCap = 1.0）</span><input id="ratio" type="range" min="0.05" max="1" step="0.01" value="0.2"></label>
+    <label><span>垂直 FOV = <b id="vFov"></b>°</span><input id="fov" type="range" min="30" max="100" step="1" value="60"></label>
+    <label><span>分辨率高度 = <b id="vH"></b> px</span><input id="H" type="range" min="540" max="2160" step="60" value="1080"></label>
+    <label><span>XeGTAO radiusMultiplier = <b id="vRm"></b>（默认 1.457，GT = 1）</span><input id="rm" type="range" min="1" max="2" step="0.001" value="1.457"></label>
+  </div>
+  <canvas id="plotR" height="300"></canvas>
+  <div class="legend">
+    <span><i style="background:var(--co)"></i>CORTAO 有效世界半径</span>
+    <span><i style="background:var(--xe)"></i>XeGTAO 有效世界半径（衰减起点为浅色）</span>
+    <span><i style="background:#999;height:0;border-top:2px dashed #999"></i>参考半径 R</span>
+  </div>
+  <canvas id="plotP" height="260" style="margin-top:14px"></canvas>
+  <div class="legend">
+    <span><i style="background:var(--co)"></i>CORTAO 屏幕半径（px）</span>
+    <span><i style="background:var(--xe)"></i>XeGTAO 屏幕半径（px）</span>
+    <span><i style="background:#c0392b;height:0;border-top:2px dashed #c0392b"></i>屏幕高度 / 10 px（XeGTAO 小半径修正阈值）</span>
+  </div>
+  <p class="note" id="rSummary"></p>
+</div>
+
+<h2>2. 薄遮挡体：地平线（无限厚）vs 圆形遮挡体位掩码（2D 示意）</h2>
+<p class="note">一个 2D 切面：相机（左上）只能看到深度缓冲里的“正面”。<b>GTAO 类</b>在每侧取最高地平线，地平线以下全部视为被挡（等价于假设遮挡体向相机反方向无限延伸）。
+<b>CORTAO 类</b>把半径内的每个深度采样当作一个圆形遮挡体（大小 ∝ 采样覆盖的面积），只把落在其角大小内的光线置位，再数被挡光线。
+<b>真值</b>对真实几何做射线求交（半径 R 内硬截断，余弦加权）。拖动滑块看漂浮薄板（桌面、手臂、横梁）下方的差别。这是示意模型：不含 XeGTAO 的衰减/降噪，也不含 CORTAO 的 LUT、法线偏移与背面启发式。</p>
+<div class="card">
+  <div class="ctl">
+    <label><span>着色点 x = <b id="vPx"></b> m</span><input id="px" type="range" min="-0.6" max="1.2" step="0.01" value="0.15"></label>
+    <label><span>薄板高度 = <b id="vPh"></b> m</span><input id="ph" type="range" min="0.05" max="0.6" step="0.01" value="0.22"></label>
+    <label><span>薄板厚度 = <b id="vPt"></b> m</span><input id="pt" type="range" min="0.01" max="0.4" step="0.01" value="0.03"></label>
+    <label><span>薄板长度 = <b id="vPl"></b> m</span><input id="pl" type="range" min="0.1" max="1.2" step="0.01" value="0.5"></label>
+    <label><span>AO 半径 R = <b id="vR2"></b> m</span><input id="R2" type="range" min="0.2" max="1.2" step="0.01" value="0.5"></label>
+    <label><span>CORTAO 光线数 = <b id="vRays"></b></span><input id="rays" type="range" min="8" max="32" step="8" value="16"></label>
+  </div>
+  <canvas id="toy" height="440"></canvas>
+  <div class="legend">
+    <span><i style="background:var(--gt)"></i>真值可见方向</span>
+    <span><i style="background:var(--xe)"></i>GTAO 地平线</span>
+    <span><i style="background:var(--co)"></i>CORTAO 遮挡圆 / 被挡光线</span>
+    <span><i style="background:#bbb"></i>深度采样点</span>
+  </div>
+  <div class="nums">
+    <div class="num"><div class="k">真值 V（R 内射线求交）</div><div class="v" id="nT"></div></div>
+    <div class="num"><div class="k">GTAO 类 V（地平线）</div><div class="v" id="nG"></div></div>
+    <div class="num"><div class="k">CORTAO 类 V（位掩码）</div><div class="v" id="nC"></div></div>
+  </div>
+  <p class="note">观察：着色点在薄板下方时，地平线方法把薄板与地面之间的空隙也当作被挡（偏暗）——这是 XeGTAO 在椅腿、帘子下摆周围出现蓝色“晕影”的来源（报告 §3）；
+  位掩码方法只挡住薄板本身的角度范围，薄板下的侧向光线仍可通过，更接近真值。反方向的错误同样存在：当薄物体几乎侧对相机（深度缓冲中只占几个像素）或只覆盖少量采样时，
+  两种方法都会丢掉它的遮蔽（偏亮），AO Lab 的解析“悬浮薄圆盘”（相机几乎与圆盘共面）中两者都偏亮就是这种情况；CORTAO 的圆盘之间还会漏光。把薄板长度调短、R 调大可以看到这一面。</p>
+</div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+function setupCanvas(c) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = c.clientWidth, h = +c.getAttribute('height');
+  c.width = w * dpr; c.height = h * dpr; c.style.height = h + 'px';
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return [g, w, h];
+}
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+// ---------- 1. radius plots ----------
+function radiusPlots() {
+  const R = +$('R').value, ratio = +$('ratio').value, fov = +$('fov').value, H = +$('H').value, rm = +$('rm').value;
+  $('vR').textContent = R.toFixed(2); $('vRatio').textContent = ratio.toFixed(2); $('vFov').textContent = fov;
+  $('vH').textContent = H; $('vRm').textContent = rm.toFixed(3);
+  const t = Math.tan(fov * Math.PI / 360);
+  const m = 2 * t * ratio, k = m / Math.sqrt(m * m + 1);
+  const zMin = 0.2, zMax = 30;
+  const zs = []; for (let i = 0; i <= 300; i++) zs.push(zMin * Math.pow(zMax / zMin, i / 300));
+  const co = z => Math.min(R, k * z), xe = () => R * rm;
+  const px = (r, z) => r / (z * t) * H / 2;
+
+  // world radius
+  let [g, w, h] = setupCanvas($('plotR'));
+  const L = 52, B = 34, T = 10, Rr = 12;
+  const X = z => L + (w - L - Rr) * Math.log(z / zMin) / Math.log(zMax / zMin);
+  const yMax = Math.max(R * rm, R) * 1.15;
+  const Y = r => T + (h - T - B) * (1 - r / yMax);
+  axes(g, w, h, L, B, T, Rr, X, Y, zMin, zMax, yMax, '深度 z (m, 对数)', '世界半径 (m)');
+  g.setLineDash([6, 4]); g.strokeStyle = '#999'; line(g, [[X(zMin), Y(R)], [X(zMax), Y(R)]]); g.setLineDash([]);
+  g.strokeStyle = css('--xe'); g.globalAlpha = 0.35; line(g, zs.map(z => [X(z), Y(xe() * (1 - 0.615))])); g.globalAlpha = 1;
+  g.lineWidth = 2.5; g.strokeStyle = css('--xe'); line(g, zs.map(z => [X(z), Y(xe())]));
+  g.strokeStyle = css('--co'); line(g, zs.map(z => [X(z), Y(co(z))])); g.lineWidth = 1;
+  const zFull = R / k;
+  g.fillStyle = css('--co'); g.font = '12px sans-serif';
+  if (zFull > zMin && zFull < zMax) { g.beginPath(); g.arc(X(zFull), Y(R), 4, 0, 7); g.fill(); g.fillText('z = ' + zFull.toFixed(2) + ' m', X(zFull) + 6, Y(R) + 16); }
+
+  // screen radius
+  [g, w, h] = setupCanvas($('plotP'));
+  const pMax = H * 1.2;
+  const Yp = p => T + (h - T - B) * (1 - Math.log(Math.max(p, 0.5) / 0.5) / Math.log(pMax / 0.5));
+  axes(g, w, h, L, B, T, Rr, X, Yp, zMin, zMax, pMax, '深度 z (m, 对数)', '屏幕半径 (px, 对数)', true);
+  g.setLineDash([6, 4]); g.strokeStyle = '#c0392b'; line(g, [[X(zMin), Yp(10)], [X(zMax), Yp(10)]]);
+  g.strokeStyle = '#999'; line(g, [[X(zMin), Yp(H / 2)], [X(zMax), Yp(H / 2)]]); g.setLineDash([]);
+  g.fillStyle = '#999'; g.fillText('半屏高', X(zMax) - 50, Yp(H / 2) - 4);
+  g.lineWidth = 2.5; g.strokeStyle = css('--xe'); line(g, zs.map(z => [X(z), Yp(px(xe(), z))]));
+  g.strokeStyle = css('--co'); line(g, zs.map(z => [X(z), Yp(px(co(z), z))])); g.lineWidth = 1;
+
+  const zSmall = xe() / (10 / (H / 2) * t);
+  $('rSummary').innerHTML = `CORTAO 在 z &lt; <b>${zFull.toFixed(2)} m</b> 时达不到 R（屏幕半径恒为 ${(k / t * H / 2).toFixed(0)} px ≈ ${(100 * k / t / 2).toFixed(1)}% 屏高）：` +
+    `近处 AO 范围随距离线性缩小，物体靠近相机时“接触阴影”会收缩。XeGTAO 的世界半径恒定，近处屏幕半径可超过半屏（z = 0.5 m 时 ${px(xe(), 0.5).toFixed(0)} px），` +
+    `靠深度 MIP 采样维持成本，但会更多地采样到屏幕外（被 clamp 到边缘像素）；z &gt; ${zSmall.toFixed(0)} m 后屏幕半径 &lt; 10 px，开始被小半径修正提亮。`;
+}
+function line(g, pts) { g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); }
+function axes(g, w, h, L, B, T, Rr, X, Y, zMin, zMax, yMax, xl, yl, logY) {
+  g.clearRect(0, 0, w, h); g.strokeStyle = '#ccc'; g.fillStyle = '#666'; g.font = '11px sans-serif';
+  [0.2, 0.5, 1, 2, 5, 10, 20].forEach(z => { if (z >= zMin && z <= zMax) { line(g, [[X(z), T], [X(z), h - B]]); g.fillText(z, X(z) - 6, h - B + 14); } });
+  const ticks = logY ? [1, 3, 10, 30, 100, 300, 1000, 3000] : [0, yMax / 4, yMax / 2, 3 * yMax / 4];
+  ticks.forEach(v => { const y = Y(v); if (y >= T && y <= h - B) { line(g, [[L, y], [w - Rr, y]]); g.fillText(logY ? v : v.toFixed(2), 4, y + 4); } });
+  g.fillStyle = '#333'; g.fillText(xl, (w - L) / 2, h - 6);
+  g.save(); g.translate(12, T + 40); g.restore();
+  g.fillText(yl, L + 4, T + 12);
+}
+
+// ---------- 2. 2D toy ----------
+function toy() {
+  const P = { x: +$('px').value, y: 0 }, ph = +$('ph').value, pt = +$('pt').value, pl = +$('pl').value;
+  const R = +$('R2').value, M = +$('rays').value;
+  $('vPx').textContent = P.x.toFixed(2); $('vPh').textContent = ph.toFixed(2); $('vPt').textContent = pt.toFixed(2);
+  $('vPl').textContent = pl.toFixed(2); $('vR2').textContent = R.toFixed(2); $('vRays').textContent = M;
+
+  // scene: floor, floating plank [0, pl] x [ph, ph + pt], wall x = 1.9
+  const boxes = [ { x0: 0, x1: pl, y0: ph, y1: ph + pt }, { x0: 1.35, x1: 1.75, y0: 0, y1: 1.2 } ];
+  const cam = { x: -0.9, y: 1.1 };
+  function hit(o, d, tMax) {   // nearest hit with floor / boxes
+    let best = tMax, n = null;
+    if (d.y < -1e-9) { const t = -o.y / d.y; if (t > 1e-6 && t < best) { best = t; n = 'floor'; } }
+    for (const b of boxes) {
+      let t0 = -Infinity, t1 = Infinity;
+      for (const [oo, dd, lo, hi] of [[o.x, d.x, b.x0, b.x1], [o.y, d.y, b.y0, b.y1]]) {
+        if (Math.abs(dd) < 1e-12) { if (oo < lo || oo > hi) { t0 = Infinity; } continue; }
+        let a = (lo - oo) / dd, c = (hi - oo) / dd; if (a > c) [a, c] = [c, a];
+        t0 = Math.max(t0, a); t1 = Math.min(t1, c);
+      }
+      if (t0 <= t1 && t0 > 1e-6 && t0 < best) { best = t0; n = b; }
+    }
+    return { t: best, obj: n };
+  }
+  // the shading point must be visible from the camera
+  const dc = { x: P.x - cam.x, y: P.y - cam.y }, lc = Math.hypot(dc.x, dc.y);
+  const visHit = hit(cam, { x: dc.x / lc, y: dc.y / lc }, lc + 1);
+  const pVisible = visHit.t > lc - 1e-3;
+
+  // depth buffer: camera rays over the frame
+  const N = 400, aC = Math.atan2(-1.0, 1.4), half = 0.6, samples = [];
+  for (let i = 0; i < N; i++) {
+    const a = aC - half + 2 * half * (i + 0.5) / N, d = { x: Math.cos(a), y: Math.sin(a) };
+    const hh = hit(cam, d, 50);
+    if (hh.obj) samples.push({ x: cam.x + d.x * hh.t, y: cam.y + d.y * hh.t, a, t: hh.t, d });
+  }
+
+  // truth: cosine-weighted (2D: weight cos(theta)/2), hard radius R
+  const K = 720; let vT = 0; const truthVis = [];
+  for (let i = 0; i < K; i++) {
+    const th = -Math.PI / 2 + Math.PI * (i + 0.5) / K, d = { x: Math.sin(th), y: Math.cos(th) };
+    const o = { x: P.x + d.x * 1e-4, y: 1e-4 };
+    const v = hit(o, d, R).obj ? 0 : 1; truthVis.push(v);
+    vT += v * Math.cos(th) * (Math.PI / K) / 2;
+  }
+
+  // GTAO-like: horizon per side from depth samples within R (no falloff); V = (sin(t2) - sin(t1)) / 2
+  let hL = -Math.PI / 2, hR = Math.PI / 2; // theta of horizon (from normal), start at the tangent plane
+  for (const s of samples) {
+    const dx = s.x - P.x, dy = s.y - P.y, l = Math.hypot(dx, dy);
+    if (l > R || l < 1e-3 || dy <= 0) continue;
+    const th = Math.atan2(dx, dy);
+    if (th < 0) hL = Math.max(hL, th); else hR = Math.min(hR, th);
+  }
+  const vG = (Math.sin(hR) - Math.sin(hL)) / 2;
+
+  // CORTAO-like: 16 jittered samples over the projected circle of radius R, each a disk occluder
+  const pa = Math.atan2(P.y - cam.y, P.x - cam.x), pd = Math.hypot(P.x - cam.x, P.y - cam.y);
+  const angR = Math.asin(Math.min(0.999, R / pd)), S = 16, occ = [];
+  const rays = []; for (let i = 0; i < M; i++) rays.push(Math.asin(2 * (i + 0.5) / M - 1)); // cosine-distributed in 2D
+  let bits = new Array(M).fill(0);
+  for (let i = 0; i < S; i++) {
+    const u = (i + 0.37) / S * 2 - 1, a = pa + u * angR, d = { x: Math.cos(a), y: Math.sin(a) };
+    const hh = hit(cam, d, 50); if (!hh.obj) continue;
+    const q = { x: cam.x + d.x * hh.t, y: cam.y + d.y * hh.t };
+    const dx = q.x - P.x, dy = q.y - P.y, l = Math.hypot(dx, dy);
+    if (l >= R || l < 1e-3 || dy <= 0) continue;
+    const spacing = 2 * R / S;                     // world-space footprint of one sample
+    const r = Math.min(spacing * 0.5 * 2, l);      // slope compensation ~2x for surfaces seen edge-on
+    const ang = Math.asin(Math.min(1, r / l)), th = Math.atan2(dx, dy);
+    occ.push({ q, r, th, ang });
+    rays.forEach((rt, j) => { if (Math.abs(rt - th) < ang) bits[j] = 1; });
+  }
+  const vC = 1 - bits.reduce((a, b) => a + b, 0) / M;
+
+  $('nT').textContent = pVisible ? vT.toFixed(3) : '—';
+  $('nG').textContent = pVisible ? vG.toFixed(3) : '—';
+  $('nC').textContent = pVisible ? vC.toFixed(3) : '—';
+
+  // draw
+  const [g, w, h] = setupCanvas($('toy'));
+  const sc = Math.min(w / 2.9, (h - 50) / 1.3), ox = w * 0.36, oy = h - 30;
+  const X = x => ox + x * sc, Y = y => oy - y * sc;
+  g.clearRect(0, 0, w, h);
+  g.strokeStyle = '#eee'; for (const s of samples.filter((_, i) => i % 10 == 0)) line(g, [[X(cam.x), Y(cam.y)], [X(s.x), Y(s.y)]]);
+  g.fillStyle = '#d9d4cc'; g.fillRect(X(-1.2), Y(0), sc * 3.2, 30);
+  g.fillStyle = '#8a8378'; for (const b of boxes) g.fillRect(X(b.x0), Y(b.y1), (b.x1 - b.x0) * sc, (b.y1 - b.y0) * sc);
+  g.fillStyle = '#333'; g.beginPath(); g.arc(X(cam.x), Y(cam.y), 6, 0, 7); g.fill(); g.fillText('camera', X(cam.x) - 18, Y(cam.y) - 10);
+  g.fillStyle = '#bbb'; for (const s of samples) if (Math.hypot(s.x - P.x, s.y - P.y) < R) g.fillRect(X(s.x) - 1, Y(s.y) - 1, 2, 2);
+  g.strokeStyle = '#999'; g.setLineDash([4, 4]); g.beginPath(); g.arc(X(P.x), Y(0), R * sc, Math.PI, 2 * Math.PI); g.stroke(); g.setLineDash([]);
+  // truth fan
+  for (let i = 0; i < K; i += 6) { if (!truthVis[i]) continue; const th = -Math.PI / 2 + Math.PI * (i + 0.5) / K;
+    g.strokeStyle = 'rgba(46,139,87,0.35)'; line(g, [[X(P.x), Y(0)], [X(P.x + Math.sin(th) * R * 0.92), Y(Math.cos(th) * R * 0.92)]]); }
+  // horizons
+  g.lineWidth = 2.5; g.strokeStyle = css('--xe');
+  for (const th of [hL, hR]) line(g, [[X(P.x), Y(0)], [X(P.x + Math.sin(th) * R * 1.08), Y(Math.cos(th) * R * 1.08)]]);
+  g.lineWidth = 1;
+  // occluders and occluded rays
+  g.strokeStyle = css('--co');
+  for (const o of occ) { g.beginPath(); g.arc(X(o.q.x), Y(o.q.y), o.r * sc, 0, 7); g.stroke(); }
+  rays.forEach((rt, j) => { g.strokeStyle = bits[j] ? css('--co') : 'rgba(198,106,18,0.25)'; g.lineWidth = bits[j] ? 2 : 1;
+    line(g, [[X(P.x), Y(0)], [X(P.x + Math.sin(rt) * R * 0.55), Y(Math.cos(rt) * R * 0.55)]]); });
+  g.lineWidth = 1;
+  g.fillStyle = 'rgba(110,104,96,0.9)'; for (const b of boxes) g.fillRect(X(b.x0), Y(b.y1), (b.x1 - b.x0) * sc, Math.max(2, (b.y1 - b.y0) * sc));
+  g.fillStyle = pVisible ? '#000' : '#c0392b'; g.beginPath(); g.arc(X(P.x), Y(0), 4, 0, 7); g.fill();
+  if (!pVisible) { g.fillText('着色点被遮挡（相机看不到）', X(P.x) + 8, Y(0) - 8); }
+}
+
+for (const id of ['R', 'ratio', 'fov', 'H', 'rm']) $(id).addEventListener('input', radiusPlots);
+for (const id of ['px', 'ph', 'pt', 'pl', 'R2', 'rays']) $(id).addEventListener('input', toy);
+window.addEventListener('resize', () => { radiusPlots(); toy(); });
+radiusPlots(); toy();
+</script>
+</body>
+</html>

@@ -1,0 +1,106 @@
+{
+  "output": "out/report/accuracy_sponza",
+  "outputs": [
+    "lit",
+    "visibility",
+    "bentNormal",
+    "diff"
+  ],
+  "warmupFrames": 60,
+  "base": "../../presets/sponza_overview.json",
+  "runs": [
+    {
+      "name": "courtyard",
+      "camera": {
+        "position": null,
+        "target": null,
+        "preset": 1
+      }
+    },
+    {
+      "name": "foliage_chain",
+      "camera": {
+        "position": null,
+        "target": null,
+        "preset": 2
+      }
+    },
+    {
+      "name": "upper_vaults",
+      "camera": {
+        "position": null,
+        "target": null,
+        "preset": 3
+      }
+    },
+    {
+      "name": "side_arcade",
+      "camera": {
+        "position": null,
+        "target": null,
+        "preset": 4
+      }
+    },
+    {
+      "name": "lion",
+      "camera": {
+        "position": null,
+        "target": null,
+        "preset": 5
+      }
+    },
+    {
+      "name": "grazing_floor",
+      "camera": {
+        "position": null,
+        "target": null,
+        "preset": 6
+      }
+    }
+  ],
+  "variants": [
+    {
+      "name": "xegtao",
+      "techniqueA": {
+        "id": "xegtao"
+      }
+    },
+    {
+      "name": "xegtao_gt",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "preset": 1
+        }
+      }
+    },
+    {
+      "name": "cortao",
+      "techniqueA": {
+        "id": "cortao"
+      }
+    },
+    {
+      "name": "cortao_refcap",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "refCap": 1
+        }
+      }
+    },
+    {
+      "name": "rtao_ref",
+      "techniqueA": {
+        "id": "rtao",
+        "options": {
+          "mode": 0,
+          "maxSamples": 256,
+          "raysPerFrame": 8,
+          "alphaTest": 1,
+          "temporalNoise": null
+        }
+      }
+    }
+  ]
+}

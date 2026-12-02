@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 460" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="12">
+<rect width="760" height="460" fill="#ffffff"/>
+<text x="16.0" y="24.0" font-size="15" fill="#191919" text-anchor="start" font-weight="600">成本 vs 误差：选项扫参（1920×1080，RTX 5090；MAE 为 9 个真实场景视角的平均）</text>
+<line x1="80.0" y1="360.0" x2="730.0" y2="360.0" stroke="#e6e6e6" stroke-width="1"/>
+<text x="74.0" y="364.0" font-size="11" fill="#666666" text-anchor="end" font-weight="400">0.060</text>
+<line x1="80.0" y1="240.0" x2="730.0" y2="240.0" stroke="#e6e6e6" stroke-width="1"/>
+<text x="74.0" y="244.0" font-size="11" fill="#666666" text-anchor="end" font-weight="400">0.080</text>
+<line x1="80.0" y1="120.0" x2="730.0" y2="120.0" stroke="#e6e6e6" stroke-width="1"/>
+<text x="74.0" y="124.0" font-size="11" fill="#666666" text-anchor="end" font-weight="400">0.100</text>
+<line x1="192.1" y1="60.0" x2="192.1" y2="390.0" stroke="#f0f0f0" stroke-width="1"/>
+<text x="192.1" y="406.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="400">0.10</text>
+<line x1="416.2" y1="60.0" x2="416.2" y2="390.0" stroke="#f0f0f0" stroke-width="1"/>
+<text x="416.2" y="406.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="400">0.20</text>
+<line x1="640.3" y1="60.0" x2="640.3" y2="390.0" stroke="#f0f0f0" stroke-width="1"/>
+<text x="640.3" y="406.0" font-size="11" fill="#666666" text-anchor="middle" font-weight="400">0.30</text>
+<line x1="80.0" y1="390.0" x2="730.0" y2="390.0" stroke="#bdbdbd" stroke-width="1"/>
+<text x="405.0" y="424.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400">AO GPU 时间（ms，各视角中位数）</text>
+<text x="36.0" y="225.0" font-size="12" fill="#666666" text-anchor="middle" font-weight="400" transform="rotate(-90 36 225.0)">单帧 MAE vs RTAO</text>
+<circle cx="301.2" cy="289.1" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_default: 0.149 ms, MAE 0.0718</title></circle>
+<text x="293.2" y="279.1" font-size="11" fill="#191919" text-anchor="end" font-weight="400">High（默认）</text>
+<circle cx="149.7" cy="98.9" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_q0: 0.081 ms, MAE 0.1035</title></circle>
+<text x="157.7" y="102.9" font-size="11" fill="#191919" text-anchor="start" font-weight="400">Low</text>
+<circle cx="205.1" cy="207.3" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_q1: 0.106 ms, MAE 0.0854</title></circle>
+<text x="213.1" y="211.3" font-size="11" fill="#191919" text-anchor="start" font-weight="400">Medium</text>
+<circle cx="649.5" cy="296.1" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_q3: 0.304 ms, MAE 0.0706</title></circle>
+<text x="657.5" y="300.1" font-size="11" fill="#191919" text-anchor="start" font-weight="400">Ultra</text>
+<circle cx="300.1" cy="207.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_dn0: 0.148 ms, MAE 0.0855</title></circle>
+<text x="306.1" y="221.0" font-size="11" fill="#191919" text-anchor="start" font-weight="400">denoise 0</text>
+<circle cx="341.8" cy="293.7" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_dn2: 0.167 ms, MAE 0.0710</title></circle>
+<circle cx="382.8" cy="293.5" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_dn3: 0.185 ms, MAE 0.0711</title></circle>
+<text x="388.8" y="309.5" font-size="11" fill="#191919" text-anchor="start" font-weight="400">denoise 3</text>
+<circle cx="299.0" cy="216.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_gt: 0.148 ms, MAE 0.0840</title></circle>
+<text x="305.0" y="208.0" font-size="11" fill="#191919" text-anchor="start" font-weight="400">GT</text>
+<circle cx="298.8" cy="234.8" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_rm1: 0.148 ms, MAE 0.0809</title></circle>
+<circle cx="300.3" cy="165.5" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_fp1: 0.148 ms, MAE 0.0924</title></circle>
+<circle cx="300.8" cy="241.8" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_fr01: 0.148 ms, MAE 0.0797</title></circle>
+<circle cx="300.3" cy="273.5" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_thin03: 0.148 ms, MAE 0.0744</title></circle>
+<circle cx="300.8" cy="246.8" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_thin07: 0.148 ms, MAE 0.0789</title></circle>
+<circle cx="297.4" cy="272.3" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_sdp1: 0.147 ms, MAE 0.0746</title></circle>
+<circle cx="299.7" cy="272.7" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_mipfar: 0.148 ms, MAE 0.0745</title></circle>
+<circle cx="299.0" cy="275.0" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_mipnear: 0.148 ms, MAE 0.0742</title></circle>
+<circle cx="303.2" cy="297.1" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_slice_vt: 0.150 ms, MAE 0.0705</title></circle>
+<circle cx="301.9" cy="300.1" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_slice_jac: 0.149 ms, MAE 0.0700</title></circle>
+<circle cx="308.4" cy="280.1" r="3.5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_discard: 0.152 ms, MAE 0.0733</title></circle>
+<circle cx="278.1" cy="299.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"><title>xe_fp32: 0.138 ms, MAE 0.0702</title></circle>
+<text x="270.1" y="313.0" font-size="11" fill="#191919" text-anchor="end" font-weight="400">fp32</text>
+<circle cx="340.7" cy="295.1" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_default: 0.166 ms, MAE 0.0708</title></circle>
+<text x="348.7" y="285.1" font-size="11" fill="#191919" text-anchor="start" font-weight="400">16（默认）</text>
+<circle cx="202.4" cy="173.8" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_s4: 0.105 ms, MAE 0.0910</title></circle>
+<text x="210.4" y="177.8" font-size="11" fill="#191919" text-anchor="start" font-weight="400">4 采样</text>
+<circle cx="246.1" cy="247.7" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_s8: 0.124 ms, MAE 0.0787</title></circle>
+<text x="252.1" y="239.7" font-size="11" fill="#191919" text-anchor="start" font-weight="400">8</text>
+<circle cx="498.7" cy="333.7" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_s32: 0.237 ms, MAE 0.0644</title></circle>
+<text x="506.7" y="337.7" font-size="11" fill="#191919" text-anchor="start" font-weight="400">32</text>
+<circle cx="331.9" cy="283.9" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_r8: 0.162 ms, MAE 0.0727</title></circle>
+<circle cx="343.8" cy="298.9" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_r32: 0.168 ms, MAE 0.0702</title></circle>
+<circle cx="244.5" cy="239.3" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_s8r8: 0.123 ms, MAE 0.0801</title></circle>
+<text x="250.5" y="253.3" font-size="11" fill="#191919" text-anchor="start" font-weight="400">8×8 光线</text>
+<circle cx="411.9" cy="292.6" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_nolut: 0.198 ms, MAE 0.0712</title></circle>
+<text x="417.9" y="284.6" font-size="11" fill="#191919" text-anchor="start" font-weight="400">无 LUT</text>
+<circle cx="240.9" cy="155.6" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_filt0: 0.122 ms, MAE 0.0941</title></circle>
+<text x="248.9" y="159.6" font-size="11" fill="#191919" text-anchor="start" font-weight="400">filter 关</text>
+<circle cx="314.2" cy="262.9" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_filt1: 0.154 ms, MAE 0.0762</title></circle>
+<circle cx="674.9" cy="364.8" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_st: 0.315 ms, MAE 0.0592</title></circle>
+<text x="666.9" y="356.8" font-size="11" fill="#191919" text-anchor="end" font-weight="400">+st</text>
+<circle cx="322.3" cy="247.2" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_cap01: 0.158 ms, MAE 0.0788</title></circle>
+<circle cx="343.6" cy="310.8" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_cap05: 0.168 ms, MAE 0.0682</title></circle>
+<circle cx="335.1" cy="310.8" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_refcap: 0.164 ms, MAE 0.0682</title></circle>
+<text x="341.1" y="324.8" font-size="11" fill="#191919" text-anchor="start" font-weight="400">refCap</text>
+<circle cx="336.4" cy="145.4" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_screenonly: 0.164 ms, MAE 0.0958</title></circle>
+<circle cx="332.4" cy="312.6" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_bfb0: 0.163 ms, MAE 0.0679</title></circle>
+<circle cx="331.9" cy="280.0" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_bfb1: 0.162 ms, MAE 0.0733</title></circle>
+<circle cx="339.6" cy="274.6" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_bft1: 0.166 ms, MAE 0.0742</title></circle>
+<circle cx="336.6" cy="235.5" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_slope1: 0.165 ms, MAE 0.0808</title></circle>
+<circle cx="339.8" cy="286.3" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_slope16: 0.166 ms, MAE 0.0723</title></circle>
+<circle cx="444.0" cy="295.7" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_mip_m8: 0.212 ms, MAE 0.0707</title></circle>
+<text x="452.0" y="299.7" font-size="11" fill="#191919" text-anchor="start" font-weight="400">mipBias −8</text>
+<circle cx="327.9" cy="278.3" r="3.5" fill="#f47230" stroke="#ffffff" stroke-width="2"><title>co_mip_m2: 0.161 ms, MAE 0.0736</title></circle>
+<rect x="90" y="431" width="14" height="10" rx="2" fill="#257de0"/>
+<text x="110.0" y="440.0" font-size="12" fill="#191919" text-anchor="start" font-weight="400">XeGTAO 变体</text>
+<rect x="240" y="431" width="14" height="10" rx="2" fill="#f47230"/>
+<text x="260.0" y="440.0" font-size="12" fill="#191919" text-anchor="start" font-weight="400">CORTAO 变体</text>
+<text x="730.0" y="440.0" font-size="11" fill="#666666" text-anchor="end" font-weight="400">小点 = 未标注的单项启发式变体；越靠左下越好</text>
+</svg>

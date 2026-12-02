@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 470" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="13">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#555"/>
+    </marker>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#c0392b"/>
+    </marker>
+    <style>
+      .box{fill:#fff;stroke:#555;stroke-width:1.2}
+      .xe{fill:#eaf2fb;stroke:#2f6db3}
+      .co{fill:#fdf1e6;stroke:#c66a12}
+      .sh{fill:#f2f2f2;stroke:#777}
+      .hist{fill:#fdecea;stroke:#c0392b;stroke-dasharray:5 3}
+      .t{fill:#222}
+      .s{fill:#555;font-size:11.5px}
+      .h{font-size:16px;font-weight:600}
+      .ln{stroke:#555;stroke-width:1.4;fill:none;marker-end:url(#a)}
+      .lr{stroke:#c0392b;stroke-width:1.4;fill:none;marker-end:url(#ar);stroke-dasharray:5 3}
+    </style>
+  </defs>
+  <rect width="1100" height="470" fill="#fff"/>
+
+  <!-- XeGTAO lane -->
+  <text x="20" y="30" class="t h" fill="#2f6db3">XeGTAO（地平线 / slice 积分）</text>
+  <rect x="20" y="45" width="130" height="62" rx="6" class="box sh"/>
+  <text x="85" y="70" text-anchor="middle" class="t">G-buffer</text>
+  <text x="85" y="88" text-anchor="middle" class="s">depth (+ normal)</text>
+
+  <rect x="180" y="45" width="170" height="62" rx="6" class="box xe"/>
+  <text x="265" y="68" text-anchor="middle" class="t">PrefilterDepths</text>
+  <text x="265" y="86" text-anchor="middle" class="s">视空间深度 5 级 MIP</text>
+  <text x="265" y="100" text-anchor="middle" class="s">(加权、偏向远处)</text>
+
+  <rect x="380" y="45" width="200" height="62" rx="6" class="box xe"/>
+  <text x="480" y="66" text-anchor="middle" class="t">Main：slices × steps</text>
+  <text x="480" y="84" text-anchor="middle" class="s">两侧最高地平线 → 解析积分</text>
+  <text x="480" y="100" text-anchor="middle" class="s">噪声 = frame % 64（空间+时间）</text>
+
+  <rect x="610" y="45" width="160" height="62" rx="6" class="box xe"/>
+  <text x="690" y="68" text-anchor="middle" class="t">Denoise ×1</text>
+  <text x="690" y="86" text-anchor="middle" class="s">3×3 边缘感知（空间）</text>
+  <text x="690" y="100" text-anchor="middle" class="s">无历史</text>
+
+  <path d="M150,76 H178" class="ln"/>
+  <path d="M350,76 H378" class="ln"/>
+  <path d="M580,76 H608" class="ln"/>
+  <path d="M770,76 H840 V200" class="ln"/>
+
+  <!-- CORTAO lane -->
+  <text x="20" y="160" class="t h" fill="#c66a12">CORTAO（圆形遮挡体 → 光线位掩码）</text>
+  <rect x="20" y="175" width="130" height="62" rx="6" class="box sh"/>
+  <text x="85" y="200" text-anchor="middle" class="t">G-buffer</text>
+  <text x="85" y="218" text-anchor="middle" class="s">depth + normal</text>
+
+  <rect x="180" y="175" width="170" height="62" rx="6" class="box co"/>
+  <text x="265" y="198" text-anchor="middle" class="t">Prepass</text>
+  <text x="265" y="216" text-anchor="middle" class="s">打包 深度|法线 R32</text>
+  <text x="265" y="230" text-anchor="middle" class="s">MIP 到 ~32 px</text>
+
+  <rect x="380" y="175" width="200" height="62" rx="6" class="box co"/>
+  <text x="480" y="196" text-anchor="middle" class="t">Main：16 采样 × 16 光线</text>
+  <text x="480" y="214" text-anchor="middle" class="s">采样 = 圆盘遮挡体 → LUT 位掩码</text>
+  <text x="480" y="230" text-anchor="middle" class="s">V = 1 − 置位数/16，逐帧换种子</text>
+
+  <rect x="610" y="175" width="160" height="62" rx="6" class="box co"/>
+  <text x="690" y="198" text-anchor="middle" class="t">CORTAO filter</text>
+  <text x="690" y="216" text-anchor="middle" class="s">large：6 对对称 tap</text>
+  <text x="690" y="230" text-anchor="middle" class="s">深度/法线感知，无历史</text>
+
+  <path d="M150,206 H178" class="ln"/>
+  <path d="M350,206 H378" class="ln"/>
+  <path d="M580,206 H608" class="ln"/>
+  <path d="M770,206 H808" class="ln"/>
+
+  <!-- shared lighting / TAA -->
+  <rect x="810" y="200" width="130" height="62" rx="6" class="box sh"/>
+  <text x="875" y="224" text-anchor="middle" class="t">AO_BentNormal</text>
+  <text x="875" y="242" text-anchor="middle" class="s">→ 延迟光照</text>
+
+  <rect x="960" y="200" width="120" height="62" rx="6" class="box sh"/>
+  <text x="1020" y="222" text-anchor="middle" class="t">TAA</text>
+  <text x="1020" y="240" text-anchor="middle" class="s">逐像素运动矢量</text>
+  <text x="1020" y="254" text-anchor="middle" class="s">（含动画物体）</text>
+  <path d="M940,231 H958" class="ln"/>
+
+  <!-- optional shared spatiotemporal filter -->
+  <rect x="560" y="290" width="250" height="78" rx="6" class="box hist"/>
+  <text x="685" y="312" text-anchor="middle" class="t">可选：共享时空滤波（st）</text>
+  <text x="685" y="330" text-anchor="middle" class="s">只用相机矩阵重投影（不读物体运动矢量）</text>
+  <text x="685" y="346" text-anchor="middle" class="s">深度/法线拒绝 + 3×3 邻域 clamp，α = 0.1</text>
+  <text x="685" y="362" text-anchor="middle" class="s">→ 动画物体上靠拒绝/clamp 兜底</text>
+  <path d="M690,237 V288" class="lr"/>
+  <path d="M810,329 H875 V264" class="lr"/>
+
+  <!-- history notes -->
+  <rect x="20" y="290" width="510" height="160" rx="6" fill="#fafafa" stroke="#ccc"/>
+  <text x="34" y="314" class="t" font-weight="600">时域历史在哪里？</text>
+  <text x="34" y="338" class="s">• 默认配置下两者的 AO pass 都<tspan font-weight="600">没有历史</tspan>：每帧只看当前深度/法线，不会在 AO 缓冲里留下拖影。</text>
+  <text x="34" y="358" class="s">• 两者都把“每帧换噪声”交给 TAA 积分；运动物体上 TAA 历史被 clamp/拒绝，</text>
+  <text x="34" y="374" class="s">  单帧噪声（及其量化）会直接暴露——这正是动态场景中的主要差别。</text>
+  <text x="34" y="396" class="s">• CORTAO 每像素只有 16 条光线 → V 以 1/16 为步长量化，单帧方差高于 XeGTAO 的解析地平线积分。</text>
+  <text x="34" y="418" class="s">• 打开共享时空滤波后 AO 自带历史：相机运动能正确重投影，但物体运动只能靠拒绝，</text>
+  <text x="34" y="434" class="s">  在机器人轮廓两侧留下一正一负的描边（见报告 §6.2）。</text>
+
+  <text x="835" y="300" class="s">实线：默认数据流</text>
+  <text x="835" y="318" class="s" fill="#c0392b">虚线：可选的 AO 自身时域累积</text>
+</svg>

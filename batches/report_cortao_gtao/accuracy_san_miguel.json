@@ -1,0 +1,94 @@
+{
+  "output": "out/report/accuracy_san_miguel",
+  "outputs": [
+    "lit",
+    "visibility",
+    "bentNormal",
+    "diff"
+  ],
+  "warmupFrames": 60,
+  "base": "../../presets/san_miguel_base.json",
+  "runs": [
+    {
+      "name": "courtyard",
+      "camera": {
+        "preset": 1
+      }
+    },
+    {
+      "name": "dining_trees",
+      "camera": {
+        "preset": 2
+      }
+    },
+    {
+      "name": "table_closeup",
+      "camera": {
+        "preset": 3
+      }
+    },
+    {
+      "name": "canopy",
+      "camera": {
+        "preset": 4
+      }
+    },
+    {
+      "name": "grazing_legs",
+      "camera": {
+        "preset": 5
+      }
+    },
+    {
+      "name": "vine_arch",
+      "camera": {
+        "preset": 6
+      }
+    }
+  ],
+  "variants": [
+    {
+      "name": "xegtao",
+      "techniqueA": {
+        "id": "xegtao"
+      }
+    },
+    {
+      "name": "xegtao_gt",
+      "techniqueA": {
+        "id": "xegtao",
+        "options": {
+          "preset": 1
+        }
+      }
+    },
+    {
+      "name": "cortao",
+      "techniqueA": {
+        "id": "cortao"
+      }
+    },
+    {
+      "name": "cortao_refcap",
+      "techniqueA": {
+        "id": "cortao",
+        "options": {
+          "refCap": 1
+        }
+      }
+    },
+    {
+      "name": "rtao_ref",
+      "techniqueA": {
+        "id": "rtao",
+        "options": {
+          "mode": 0,
+          "maxSamples": 256,
+          "raysPerFrame": 8,
+          "alphaTest": 1,
+          "temporalNoise": null
+        }
+      }
+    }
+  ]
+}
