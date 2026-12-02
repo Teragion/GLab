@@ -1921,7 +1921,6 @@ public:
         inputs.depth = m_RenderTargets->Depth;
         inputs.gbufferNormals = m_RenderTargets->GBufferNormals;
         inputs.motionVectors = m_RenderTargets->MotionVectors;
-        inputs.directLighting = nullptr;
         inputs.view = planarView.get();
         inputs.prevView = prevPlanarView.get();
         inputs.prevViewValid = m_PrevViewMatrixValid && (prevPlanarView != nullptr);
@@ -2232,15 +2231,13 @@ private:
         bool changed = false;
         if (ImGui::BeginCombo(label, GetAoTechniqueName(id)))
         {
-            for (int n = 0; n < int(AoTechniqueId::Count); n++)
+            for (AoTechniqueId candidate : kAoTechniqueMenu)
             {
-                AoTechniqueId candidate = AoTechniqueId(n);
+                if (candidate == AoTechniqueId::RtaoReference)
+                    ImGui::Separator();
                 bool available = IsAoTechniqueAvailable(candidate, rtSupported);
                 ImGui::BeginDisabled(!available);
-                const char* suffix = "";
-                if (!available)
-                    suffix = (candidate == AoTechniqueId::RtaoReference) ? "  (no RT support)" : "  (later stage)";
-                std::string itemLabel = std::string(GetAoTechniqueName(candidate)) + suffix;
+                std::string itemLabel = std::string(GetAoTechniqueName(candidate)) + (available ? "" : "  (no RT support)");
                 if (ImGui::Selectable(itemLabel.c_str(), candidate == id))
                 {
                     id = candidate;
@@ -3100,13 +3097,13 @@ bool ProcessCommandLine(int argc, const char* const* argv, DeviceCreationParamet
             g_PrintFormats = true;
         }
         // AO Lab options
-        else if (!strcmp(argv[i], "-techA") && i + 1 < argc)
+        else if ((!strcmp(argv[i], "-techA") || !strcmp(argv[i], "-techB")) && i + 1 < argc)
         {
-            ui.AoTechnique[0] = AoTechniqueId(std::clamp(std::stoi(argv[++i]), 0, int(AoTechniqueId::Count) - 1));
-        }
-        else if (!strcmp(argv[i], "-techB") && i + 1 < argc)
-        {
-            ui.AoTechnique[1] = AoTechniqueId(std::clamp(std::stoi(argv[++i]), 0, int(AoTechniqueId::Count) - 1));
+            const int slot = argv[i][5] == 'A' ? 0 : 1;
+            const char* value = argv[++i];
+            if (!ParseAoTechniqueId(value, ui.AoTechnique[slot]))
+                log::warning("Ignoring %s '%s': unknown technique (ids 0 1 2 8 9 10 or none/ssao/xegtao/rtao/fsao/cortao)",
+                    argv[i - 1], value);
         }
         else if (!strcmp(argv[i], "-split"))
         {

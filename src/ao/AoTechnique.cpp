@@ -7,6 +7,8 @@
 #include "ao/CortaoTechnique.h"
 
 #include <imgui.h>
+#include <cstdlib>
+#include <cstring>
 
 namespace ao_lab
 {
@@ -17,11 +19,6 @@ namespace ao_lab
         case AoTechniqueId::None:           return "None";
         case AoTechniqueId::DonutSsao:      return "Donut SSAO";
         case AoTechniqueId::XeGTAO:         return "XeGTAO";
-        case AoTechniqueId::RtxptGTAO:      return "RTXPT GTAO";
-        case AoTechniqueId::CrytekSsao:     return "Crytek SSAO";
-        case AoTechniqueId::HemisphereSsao: return "Hemisphere SSAO";
-        case AoTechniqueId::Hbao:           return "HBAO";
-        case AoTechniqueId::Ssdo:           return "SSDO";
         case AoTechniqueId::RtaoReference:  return "RTAO (reference)";
         case AoTechniqueId::Fsao:           return "FSAO";
         case AoTechniqueId::Cortao:         return "CORTAO";
@@ -31,19 +28,42 @@ namespace ao_lab
 
     bool IsAoTechniqueAvailable(AoTechniqueId id, bool rayTracingSupported)
     {
-        switch (id)
+        return id != AoTechniqueId::RtaoReference || rayTracingSupported;
+    }
+
+    bool ParseAoTechniqueId(const char* text, AoTechniqueId& outId)
+    {
+        static const struct { const char* key; AoTechniqueId id; } names[] = {
+            { "none", AoTechniqueId::None },
+            { "ssao", AoTechniqueId::DonutSsao },
+            { "donut", AoTechniqueId::DonutSsao },
+            { "xegtao", AoTechniqueId::XeGTAO },
+            { "rtao", AoTechniqueId::RtaoReference },
+            { "fsao", AoTechniqueId::Fsao },
+            { "cortao", AoTechniqueId::Cortao },
+        };
+        for (const auto& entry : names)
         {
-        case AoTechniqueId::None:
-        case AoTechniqueId::DonutSsao:
-        case AoTechniqueId::XeGTAO:
-        case AoTechniqueId::Fsao:
-        case AoTechniqueId::Cortao:
-            return true;
-        case AoTechniqueId::RtaoReference:
-            return rayTracingSupported;
-        default:
-            return false;
+            if (!_stricmp(text, entry.key))
+            {
+                outId = entry.id;
+                return true;
+            }
         }
+
+        char* end = nullptr;
+        const long number = std::strtol(text, &end, 10);
+        if (end == text || *end != '\0')
+            return false;
+        for (AoTechniqueId id : kAoTechniqueMenu)
+        {
+            if (long(id) == number)
+            {
+                outId = id;
+                return true;
+            }
+        }
+        return false;
     }
 
     std::unique_ptr<IAoTechnique> CreateAoTechnique(AoTechniqueId id, const AoContext& context)

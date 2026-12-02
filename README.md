@@ -1,7 +1,7 @@
 # AO Lab
 
 Real-time AO test bed built on [NVIDIA Donut](https://github.com/NVIDIA-RTX/Donut).
-Done so far: stage 0 (baseline), stage 0.5 (shader hot reload), stage 1 (AO framework + debug views), stage 2 (XeGTAO), stage 3 (environment + local lights), stage 4 (bent-normal lighting), stage 5 (RTAO Progressive/Matched reference + GPU error metrics/CSV + GPU timers), FSAO (brought forward from stage 6), and CORTAO (first stage 6 technique).
+Done so far: stage 0 (baseline), stage 0.5 (shader hot reload), stage 1 (AO framework + debug views), stage 2 (XeGTAO), stage 3 (environment + local lights), stage 4 (bent-normal lighting), stage 5 (RTAO Progressive/Matched reference + GPU error metrics/CSV + GPU timers), and stage 6 (FSAO, CORTAO). The other techniques originally planned for stage 6 (Crytek SSAO, normal-oriented hemisphere SSAO, HBAO, RTXPT GTAO, SSDO, AMD CACAO) are deferred and kept only as notes for later.
 
 ## Build
 
@@ -172,7 +172,7 @@ Save any file under `shaders/` and the app recompiles and reloads it, usually wi
 |---|---|
 | `-vk` / `-dx12` | Graphics API (default DX12) |
 | `-debug` | D3D12 debug layer / Vulkan validation + NVRHI validation |
-| `-techA <n>`, `-techB <n>` | Technique id: 0 None, 1 Donut SSAO, 2 XeGTAO, 8 RTAO (reference), 9 FSAO, 10 CORTAO (others: later stages) |
+| `-techA <t>`, `-techB <t>` | Technique id or name: 0 `none`, 1 `ssao` (Donut SSAO), 2 `xegtao`, 8 `rtao` (reference), 9 `fsao`, 10 `cortao` |
 | `-optA key=value`, `-optB key=value` | Technique option. Donut SSAO: `amount`, `surfaceBias`, `powerExponent`, `backgroundViewDepth`, `directional` (0/1), `bentNormalK`. XeGTAO: `quality` (0-3), `denoisePasses` (0-3), `radiusMultiplier`, `falloffRange`, `sampleDistributionPower`, `thinOccluderCompensation`, `finalValuePower`, `depthMipSamplingOffset`, `depthMipSource` (0 XeGTAO, 1 farthest, 2 nearest), `sliceMode` (0 XeGTAO screen XY, 1 view-tangent uniform, 2 screen XY + Jacobian), `screenBounds` (0 clamp, 1 discard OOB), `powerAfterDenoise` (0/1), `fp32`, `temporalNoise`, `preset` (0 defaults, 1 ground truth), `debug` (1 reconstruction, 2 normals, 3 view normal, 4 depth MIP, 5 edges), `debugScale`, `debugMip`. RTAO: `mode` (0 progressive, 1 matched), `raysPerFrame`, `maxSamples`, `seed`, `normalBias`, `tMin`, `alphaTest` (0/1), `frozen`, plus denoiser keys (`spatialPasses`, `depthSigma`, `normalPower`, `temporal`, `temporalAlpha`, `temporalDepthThresh`, `temporalNormalThresh`, `clampHistory`). FSAO: `numPairs`, `numSteps`, `thickness`, `depthBias`, `normalBias`, `temporalNoise`, `stepJitter`, plus the same denoiser keys. CORTAO: `samples` (4/8/16/32), `rays` (8/16/32), `lut` (0/1), `worldRadius` (0/1), `screenRatio`, `refCap` (0/1: screen-space cap 1.0 for reference comparisons), `mipBias`, `maxSlope`, `backfaceThreshold`, `backfaceBoost`, `filter` (0 off, 1 small, 2 large), `filterDepth`, `filterNormal`, `temporalNoise`, `debug` (1 reconstruction, 2 projection, 3 packed normal, 4 view normal, 5 packed depth MIP), `debugScale`, `debugMip`, plus the same denoiser keys |
 | `-split` | A/B split screen |
 | `-view <n>` | Debug view: 0 lit, 1 visibility, 2 bent normal, 3 bent-vs-N angle, 4 visible cone half-angle, 5 visibility - reference, 6 bent normal error vs reference, 7 G-buffer normal, 8 technique debug output, 9 lighting: specular occlusion, 10 lighting: diffuse visibility, 11 lighting: direct light kept |
@@ -193,6 +193,8 @@ Save any file under `shaders/` and the app recompiles and reloads it, usually wi
 | `-fixedExposure <lum>` | Lock the adapted luminance (auto-exposure off) for brightness comparisons |
 | `-pointLight x y z r g b intensity` | Add a point light (repeatable) |
 | `-spotLight x y z dx dy dz intensity inner outer` | Add a white spot light; angles in degrees (repeatable) |
+
+Donut SSAO (`SsaoPass`) is an HBAO+ / SAO-style obscurance estimator, not Crytek-style or normal-oriented hemisphere-kernel SSAO. It reconstructs surface points from a 16-tap spiral disc on deinterleaved quarter-resolution depth and weights each sample by `saturate(N·V - bias) * (1 - |V|²/R²)`. Its output is an empirical obscurance scaled by `amount`, not cosine-weighted visibility. Its directional mode accumulates occluder directions (an SH band-1 term), not unoccluded directions.
 
 Examples (interior Sponza). Donut SSAO directional occlusion vs scalar, bent-normal angle view:
 

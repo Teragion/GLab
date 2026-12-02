@@ -22,34 +22,41 @@ namespace ao_lab
 {
     class RayTracingScene;
 
+    // The values are the command-line ids (-techA <n>) and stay fixed. 3..7 were placeholders for techniques that
+    // were moved to the plan's reference appendix (Crytek SSAO, hemisphere SSAO, HBAO, RTXPT GTAO, SSDO).
     enum class AoTechniqueId
     {
-        None,
-        DonutSsao,
-        XeGTAO,
-        RtxptGTAO,
-        CrytekSsao,
-        HemisphereSsao,
-        Hbao,
-        Ssdo,
-        RtaoReference,
-        Fsao,
-        Cortao,
+        None          = 0,
+        DonutSsao     = 1,
+        XeGTAO        = 2,
+        RtaoReference = 8,
+        Fsao          = 9,
+        Cortao        = 10,
+    };
 
-        Count
+    // Every technique, in the order of the UI combo boxes (the reference goes last).
+    inline constexpr AoTechniqueId kAoTechniqueMenu[] = {
+        AoTechniqueId::None,
+        AoTechniqueId::DonutSsao,
+        AoTechniqueId::XeGTAO,
+        AoTechniqueId::Fsao,
+        AoTechniqueId::Cortao,
+        AoTechniqueId::RtaoReference,
     };
 
     const char* GetAoTechniqueName(AoTechniqueId id);
 
-    // False for techniques that later stages will add (or RTAO when the device lacks RayQuery).
+    // False only for RTAO when the device lacks RayQuery.
     bool IsAoTechniqueAvailable(AoTechniqueId id, bool rayTracingSupported = true);
+
+    // Parses a command-line technique: the numeric id or a name (none, ssao, xegtao, fsao, cortao, rtao; case-insensitive).
+    bool ParseAoTechniqueId(const char* text, AoTechniqueId& outId);
 
     struct AoInputs
     {
         nvrhi::ITexture* depth = nullptr;            // Donut G-buffer depth (reverse-Z NDC, infinite far plane)
         nvrhi::ITexture* gbufferNormals = nullptr;   // Donut G-buffer normals (world space, RGBA16_SNORM)
         nvrhi::ITexture* motionVectors = nullptr;
-        nvrhi::ITexture* directLighting = nullptr;   // SSDO only (stage 6)
         const donut::engine::PlanarView* view = nullptr;
         const donut::engine::PlanarView* prevView = nullptr;
         bool prevViewValid = false;
