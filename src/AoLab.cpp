@@ -731,6 +731,31 @@ public:
                 { "Groove 120",        "V groove, 120 deg: V -> 0.75 at the crease",                             float3(28.0f, 0.5f, 1.4f),   float3(28.0f, -0.45f, 0.0f) },
             };
         }
+        else if (lowerName.find("bistro") != std::string::npos)
+        {
+            // RTXDI-Assets Bistro (exterior + cafe interior), fetched by tools/fetch_test_scenes.py. Most poses follow the
+            // RTXDI benchmark camera path.
+            m_CameraPresets = {
+                { "Cafe Corner",       "Mid range: terrace chairs, scooter, sign boards, hanging plants",          float3(-20.0f, 1.8f, 12.0f),   float3(-15.0f, 1.8f, 12.0f) },
+                { "Elevated Street",   "Far range: street depth, awnings, terrace; world radius vs screen cap",   float3(-26.9f, 5.5f, 2.11f),   float3(-23.65f, 5.25f, 5.91f) },
+                { "Long Street",       "Far range: deep street, string lights, ivy, distant chairs",               float3(-21.5f, 5.34f, 7.04f),  float3(-16.85f, 4.89f, 5.19f) },
+                { "Dining Room",       "Interior: dense chairs and tables, small-scale contact occlusion",        float3(-3.55f, 2.21f, 13.04f), float3(-8.25f, 1.66f, 11.39f) },
+                { "Bar Counter",       "Interior close-up: bottles, glasses and taps on the counter",             float3(-1.83f, 2.21f, 8.78f),  float3(-1.78f, 1.41f, 13.73f) },
+                { "Door to Terrace",   "Interior to exterior: door frame, radiator, coat stand, plant leaves",     float3(-12.63f, 1.89f, 11.6f), float3(-16.83f, 1.89f, 14.3f) },
+            };
+        }
+        else if (lowerName.find("san_miguel") != std::string::npos || lowerName.find("san-miguel") != std::string::npos)
+        {
+            // San Miguel 2.1 (McGuire archive), converted by tools/fetch_test_scenes.py
+            m_CameraPresets = {
+                { "Courtyard Overview", "Mid / far range: fountain, tables, trees, arcades",                      float3(20.0f, 2.0f, 8.0f),  float3(5.0f, 1.0f, 0.0f) },
+                { "Dining Under Trees", "Dense wrought-iron chairs and tables in dappled shade",                  float3(9.0f, 1.4f, 4.0f),   float3(11.0f, 0.7f, 7.0f) },
+                { "Table Close-up",     "Near range: chair against door, tableware, potted plants",               float3(7.5f, 1.3f, -2.5f),  float3(5.0f, 0.7f, 1.0f) },
+                { "Tree Canopy",        "Alpha-tested foliage against the sky: alpha consistency stress test",    float3(14.0f, 1.5f, 8.0f),  float3(14.0f, 6.0f, 10.0f) },
+                { "Grazing Chair Legs", "Low grazing angle across the floor: chair legs, depth bias",             float3(13.0f, 0.3f, -1.0f), float3(0.0f, 0.4f, 3.0f) },
+                { "Vine and Arch",      "Elevated view of the wall vine, door arch and planters",                 float3(12.0f, 5.0f, 1.0f),  float3(4.0f, 1.0f, 3.0f) },
+            };
+        }
         else if (m_Scene && m_Scene->GetSceneGraph() && m_Scene->GetSceneGraph()->GetRootNode())
         {
             const dm::box3 bounds = m_Scene->GetSceneGraph()->GetRootNode()->GetGlobalBoundingBox();
@@ -1042,7 +1067,9 @@ public:
             // instead of orbiting outside the building in Third-Person.
             std::string lowerName = std::filesystem::path(m_CurrentSceneName).filename().generic_string();
             std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-            if (lowerName.find("sponza") != std::string::npos || lowerName.find("ao_test_") != std::string::npos)
+            if (lowerName.find("sponza") != std::string::npos || lowerName.find("ao_test_") != std::string::npos
+                || lowerName.find("bistro") != std::string::npos || lowerName.find("san_miguel") != std::string::npos
+                || lowerName.find("san-miguel") != std::string::npos)
                 ApplyCameraPreset(0);
         }
 
@@ -1756,7 +1783,7 @@ public:
 
         if (!m_ui.ScreenshotFileName.empty() && (!g_ScreenshotWithUI || m_Batch.active)) // with -screenshotUI the UI pass saves it
         {
-            if (!SaveTextureToFile(GetDevice(), m_CommonPasses.get(), framebufferTexture, nvrhi::ResourceStates::RenderTarget, m_ui.ScreenshotFileName.c_str()))
+            if (!SaveTextureToFile(GetDevice(), m_CommonPasses.get(), framebufferTexture, nvrhi::ResourceStates::RenderTarget, m_ui.ScreenshotFileName.c_str(), false))
                 log::warning("Could not save '%s'", m_ui.ScreenshotFileName.c_str());
             m_ui.ScreenshotFileName = "";
         }
@@ -3600,7 +3627,7 @@ public:
         if (g_ScreenshotWithUI && !m_ui.ScreenshotFileName.empty())
         {
             nvrhi::ITexture* framebufferTexture = framebuffer->getDesc().colorAttachments[0].texture;
-            SaveTextureToFile(GetDevice(), m_app->GetCommonPasses().get(), framebufferTexture, nvrhi::ResourceStates::RenderTarget, m_ui.ScreenshotFileName.c_str());
+            SaveTextureToFile(GetDevice(), m_app->GetCommonPasses().get(), framebufferTexture, nvrhi::ResourceStates::RenderTarget, m_ui.ScreenshotFileName.c_str(), false);
             m_ui.ScreenshotFileName = "";
         }
     }

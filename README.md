@@ -48,6 +48,7 @@ GLab pins an official Donut commit in `external/donut`. Run the following steps 
 | `src/env/EnvironmentProbe.*`, `shaders/env/` | Environment IBL probe (procedural sky or latlong HDR) and HDR background |
 | `media/env/`, `tools/make_test_env.py`, `tools/fetch_env_maps.py` | Environment maps: a generated synthetic test environment, plus two Poly Haven CC0 HDRIs fetched by the script (not in git, see `media/env/README.md`) |
 | `tools/make_ao_test_scene.py`, `tools/make_ao_analytic_scene.py`, `tools/ao_analytic.py`, `tools/check_ao_analytic.py` | Synthetic test scenes (generated into git-ignored `media/ao_test_*/`) and the analytic visibility checker |
+| `tools/fetch_test_scenes.py`, `tools/convert_obj_to_gltf.py` | Fetch Bistro and San Miguel into git-ignored `media/bistro/`, `media/san_miguel/`; OBJ -> glTF conversion with Blender plus alpha / material fixes |
 | `cmake/compileshaders.cmake` | Copy of Donut's helper; also exports the ShaderMake command for hot reload |
 | `shaders/ao_lab_cb.h` | Constant buffers shared by C++ and HLSL |
 | `shaders/{ao,debug,lighting}/` | HLSL, compiled by ShaderMake to `bin/shaders/ao_lab/{dxil,spirv}` |
@@ -150,7 +151,33 @@ The checker casts every pixel's primary ray through the analytic geometry, skips
 analytic value, and prints bias / MAE / RMSE plus a profile over the distance to the contact point or crease. Converged
 Progressive RTAO (1024 spp) matches the analytic values within 0.006 on every tile.
 
-Third-party scenes other than Sponza (Bistro, San Miguel) go into git-ignored folders under `media/`.
+## Bistro and San Miguel
+
+```powershell
+python toolsetch_test_scenes.py
+```
+
+The script fetches both scenes into git-ignored folders and skips steps whose output already exists:
+
+- **Amazon Lumberyard Bistro** (exterior and the cafe interior, CC BY 4.0, Amazon Lumberyard / NVIDIA ORCA) from
+  [NVIDIA-RTX/RTXDI-Assets](https://github.com/NVIDIA-RTX/RTXDI-Assets): a sparse Git LFS checkout of `bistro/` (about
+  2.3 GB) into `media/bistro/`. Needs git-lfs. Load `media/bistro/bistro/bistro_aolab.gltf`, a copy without
+  `KHR_materials_transmission`: Donut's forward transmissive path produced NaN on the glass, and the exposure histogram
+  and bloom spread it over the whole frame. The glass is opaque for the rasterizer and RTAO alike.
+- **San Miguel 2.1** (Guillermo M. Leal Llaguno, free for research and educational use with attribution) from the
+  [McGuire Computer Graphics Archive](https://casual-effects.com/data): 535 MB OBJ zip into `media/san_miguel/`, converted
+  by Blender (found on PATH or under Program Files, or `--blender`) to `san_miguel.gltf` (about 10 M triangles).
+  `tools/convert_obj_to_gltf.py` then fixes the materials: 95 materials whose base color alpha has cutouts become
+  `MASK` (the MTL has no `map_d`, so the importer left the leaves opaque), roughness is clamped to 0.1 (Ns 1000 chairs
+  made sun glints thousands of times brighter than the frame), normal maps exported with strength 0 and transmission
+  are removed.
+
+Each scene has six camera presets (keys 1-6) and a base preset (`presets/bistro_base.json`,
+`presets/san_miguel_base.json`; Bistro uses the RTXDI sun direction). `batches/bistro_techniques.json` and
+`batches/san_miguel_techniques.json` run the six views against six technique settings with a 256 spp reference (about a
+minute each); some views set a metrics ROI on their subject (terrace chairs, bar counter, dining chairs, chair legs).
+With the reference's alpha test on and off, the San Miguel canopy view's reference mean visibility is 0.669 / 0.547, so
+cutouts are respected on both sides.
 
 ## Presets and batch runs
 

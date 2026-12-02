@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "name": "bistro_base",
+  "scene": "bistro/bistro/bistro_aolab.gltf",
+  "camera": {"preset": 1},
+  "radius": 0.5,
+  "techniqueA": {"id": "xegtao", "options": {"temporalNoise": 0}},
+  "render": {"antiAliasing": "none", "exposure": 0.05},
+  "lights": [
+    {"name": "Sun", "type": "directional", "direction": [0.435689, -0.838679, -0.326791], "irradiance": 1, "angularSize": 1}
+  ],
+  "reference": {"enabled": true, "samples": 256}
+}

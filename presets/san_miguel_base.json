@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "name": "san_miguel_base",
+  "scene": "san_miguel/san_miguel.gltf",
+  "camera": {"preset": 1},
+  "radius": 0.5,
+  "techniqueA": {"id": "xegtao", "options": {"temporalNoise": 0}},
+  "render": {"antiAliasing": "none", "exposure": 0.05},
+  "lights": [
+    {"name": "Sun", "type": "directional", "direction": [0.1, -0.9, 0.1], "irradiance": 1, "angularSize": 0.53}
+  ],
+  "reference": {"enabled": true, "samples": 256}
+}
