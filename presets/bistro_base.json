@@ -1,7 +1,7 @@
 {
   "version": 1,
   "name": "bistro_base",
-  "scene": "bistro/bistro/bistro_aolab.gltf",
+  "scene": "bistro/bistro/bistro.gltf",
   "camera": {"preset": 1},
   "radius": 0.5,
   "techniqueA": {"id": "xegtao", "options": {"temporalNoise": 0}},

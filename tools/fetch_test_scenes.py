@@ -8,18 +8,16 @@ Amazon Lumberyard Bistro -> media/bistro/
     Source: https://github.com/NVIDIA-RTX/RTXDI-Assets (MIT for the repository; the Bistro scene itself is
     Amazon Lumberyard's, CC BY 4.0, https://developer.nvidia.com/orca/amazon-lumberyard-bistro). glTF with DDS textures,
     exterior plus the cafe interior, about 2.3 GB through Git LFS. Needs git and git-lfs.
-    A sparse checkout takes only bistro/ and environment/. bistro/bistro_aolab.gltf is a copy of bistro.gltf without
-    KHR_materials_transmission: Donut's forward transmissive path produced NaN on the glass, which the exposure histogram
-    (and bloom) then spread over the whole frame. The glass becomes opaque, for the rasterizer and RTAO alike.
+    A sparse checkout takes only bistro/ and environment/; AO Lab loads bistro/bistro.gltf as it is.
 
 San Miguel 2.1 -> media/san_miguel/
     Source: https://casual-effects.com/data (McGuire Computer Graphics Archive), modelled by Guillermo M. Leal Llaguno;
     free for research and educational use with attribution (license.txt in the archive). OBJ/MTL, 535 MB zip, about
-    10 M triangles. Converted to san_miguel.gltf by tools/convert_obj_to_gltf.py (Blender, then alpha / material fixes).
+    10 M triangles. Converted to san_miguel.gltf by tools/convert_obj_to_gltf.py (Blender, then MASK alpha modes for
+    the cutout foliage).
 """
 
 import argparse
-import json
 import os
 import shutil
 import subprocess
@@ -42,21 +40,6 @@ def run(cmd, **kwargs):
     subprocess.run([str(c) for c in cmd], check=True, **kwargs)
 
 
-def strip_transmission(src: Path, dst: Path) -> None:
-    doc = json.loads(src.read_text(encoding="utf-8"))
-    removed = 0
-    for material in doc.get("materials", []):
-        extensions = material.get("extensions", {})
-        if extensions.pop("KHR_materials_transmission", None) is not None:
-            removed += 1
-        extensions.pop("KHR_materials_ior", None)
-    for key in ("extensionsUsed", "extensionsRequired"):
-        if key in doc:
-            doc[key] = [e for e in doc[key] if e not in ("KHR_materials_transmission", "KHR_materials_ior")]
-    dst.write_text(json.dumps(doc), encoding="utf-8")
-    print(f"[fetch] {dst.relative_to(ROOT)}: transmission removed from {removed} materials")
-
-
 def fetch_bistro() -> None:
     target = MEDIA / "bistro"
     gltf = target / "bistro" / "bistro.gltf"
@@ -67,10 +50,7 @@ def fetch_bistro() -> None:
         run(["git", "-C", target, "checkout"], env=env)
     if not gltf.exists() or gltf.stat().st_size < 1024:   # still an LFS pointer
         run(["git", "-C", target, "lfs", "pull", "--include=bistro/**,*.json,environment/**,LICENSE"])
-    derived = target / "bistro" / "bistro_aolab.gltf"
-    if not derived.exists() or derived.stat().st_mtime < gltf.stat().st_mtime:
-        strip_transmission(gltf, derived)
-    print(f"[fetch] Bistro ready: {derived.relative_to(ROOT)}")
+    print(f"[fetch] Bistro ready: {gltf.relative_to(ROOT)}")
 
 
 def find_blender(explicit: str) -> Path:

@@ -3,21 +3,15 @@
 Two steps, because the second one needs PIL, which Blender's Python does not have:
 
     blender -b --factory-startup --python tools/convert_obj_to_gltf.py -- <in.obj> <out.gltf>
-    python tools/convert_obj_to_gltf.py --fix-alpha <out.gltf> [--cutoff 0.5] [--min-roughness 0.1]
+    python tools/convert_obj_to_gltf.py --fix-alpha <out.gltf> [--cutoff 0.5]
 
 1. Blender imports the OBJ and exports glTF. Its importer maps OBJ +Y up to Blender +Z up and the exporter maps it back,
    so coordinates are unchanged.
-2. Materials. Alpha modes: Cutout foliage often keeps its mask only in the alpha channel of map_Kd (San Miguel has no map_d at all),
-   which the OBJ importer ignores, so those materials would come out opaque. Every material whose base color texture has
-   real transparency in its alpha channel becomes alphaMode MASK (alphaCutoff 0.5): the rasterizer's alpha test and the
-   RTAO reference's alpha test both expect that. Materials with a constant alpha < 1 (glass) stay BLEND.
-   Normal maps exported with scale 0 are removed: they come from MTL map_Bump entries without -bm (San Miguel's are
-   known to be mis-mapped), and without tangents in the file they only add work.
-   Roughness is clamped to at least 0.1 (--min-roughness): MTL Ns 1000 becomes roughness 0, and the sun's glints on such
-   surfaces are thousands of times brighter than the rest of the frame, which bloom then spreads over the whole image
-   (San Miguel's wrought-iron chairs; its license.txt lists "some surfaces are too glossy").
-   KHR_materials_transmission / KHR_materials_ior are removed (MTL illum 4 + Tf/Ni). Donut's forward transmissive path
-   produced NaN on them (one has ior 1), and bloom spread the NaN over the whole frame; the asset has no refraction anyway.
+2. Alpha modes. Cutout foliage often keeps its mask only in the alpha channel of map_Kd (San Miguel has no map_d at
+   all), which the OBJ importer ignores, so those materials come out opaque: the leaves render as solid quads. Every
+   material whose base color texture has real transparency in its alpha channel becomes alphaMode MASK (alphaCutoff
+   0.5), which is what the rasterizer's alpha test and the RTAO reference's alpha test both expect. Materials with a
+   constant alpha < 1 stay BLEND. Nothing else in the file is changed.
 """
 
 import json
@@ -72,7 +66,7 @@ def image_has_cutout(path: Path, cache: dict) -> bool:
     return result
 
 
-def fix_alpha_modes(gltf_path: Path, cutoff: float, min_roughness: float) -> None:
+def fix_alpha_modes(gltf_path: Path, cutoff: float) -> None:
     doc = json.loads(gltf_path.read_text(encoding="utf-8"))
     textures = doc.get("textures", [])
     images = doc.get("images", [])
@@ -97,22 +91,7 @@ def fix_alpha_modes(gltf_path: Path, cutoff: float, min_roughness: float) -> Non
         else:
             material.pop("alphaMode", None)  # OPAQUE
             material.pop("alphaCutoff", None)
-        extensions = material.get("extensions", {})
-        if extensions.pop("KHR_materials_transmission", None) is not None:
-            counts["transmissionRemoved"] = counts.get("transmissionRemoved", 0) + 1
-        extensions.pop("KHR_materials_ior", None)
         counts[material.get("alphaMode", "OPAQUE")] += 1
-        if pbr.get("roughnessFactor", 1.0) < min_roughness and "metallicRoughnessTexture" not in pbr:
-            pbr["roughnessFactor"] = min_roughness
-            counts["roughnessClamped"] = counts.get("roughnessClamped", 0) + 1
-        if material.get("normalTexture", {}).get("scale", 1.0) == 0:
-            del material["normalTexture"]
-            counts["normalMapsRemoved"] = counts.get("normalMapsRemoved", 0) + 1
-    used = [e for e in doc.get("extensionsUsed", []) if e not in ("KHR_materials_transmission", "KHR_materials_ior")]
-    if used:
-        doc["extensionsUsed"] = used
-    else:
-        doc.pop("extensionsUsed", None)
     gltf_path.write_text(json.dumps(doc, indent=1), encoding="utf-8")
     print(f"[fix-alpha] {gltf_path.name}: {len(doc.get('materials', []))} materials -> {counts} (cutoff {cutoff})")
 
@@ -120,17 +99,12 @@ def fix_alpha_modes(gltf_path: Path, cutoff: float, min_roughness: float) -> Non
 def main() -> int:
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
     cutoff = 0.5
-    min_roughness = 0.1
-    if "--min-roughness" in argv:
-        i = argv.index("--min-roughness")
-        min_roughness = float(argv[i + 1])
-        del argv[i:i + 2]
     if "--cutoff" in argv:
         i = argv.index("--cutoff")
         cutoff = float(argv[i + 1])
         del argv[i:i + 2]
     if len(argv) == 2 and argv[0] == "--fix-alpha":
-        fix_alpha_modes(Path(argv[1]).resolve(), cutoff, min_roughness)
+        fix_alpha_modes(Path(argv[1]).resolve(), cutoff)
         return 0
     if len(argv) == 2:
         blender_convert(Path(argv[0]).resolve(), Path(argv[1]).resolve())
