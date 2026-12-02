@@ -1,0 +1,17 @@
+{
+  "output": "out/batch/analytic_compare",
+  "outputs": ["lit", "visibility", "bentNormal", "diff", "bentError"],
+  "warmupFrames": 60,
+  "base": "../presets/analytic_base.json",
+  "runs": [
+    {"name": "bowl90", "camera": {"preset": 3}},
+    {"name": "sphere", "camera": {"preset": 5}},
+    {"name": "groove60", "camera": {"preset": 7}}
+  ],
+  "variants": [
+    {"name": "xegtao", "techniqueA": {"id": "xegtao"}},
+    {"name": "xegtao_gt", "techniqueA": {"id": "xegtao", "options": {"preset": 1}}},
+    {"name": "cortao_refcap", "techniqueA": {"id": "cortao", "options": {"refCap": 1}}},
+    {"name": "fsao_st", "techniqueA": {"id": "fsao", "options": {"spatialPasses": 1, "temporal": 1}}}
+  ]
+}

@@ -10,6 +10,9 @@
 #include <nvrhi/nvrhi.h>
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace donut::engine
 {
@@ -45,6 +48,12 @@ namespace ao_lab
     };
 
     const char* GetAoTechniqueName(AoTechniqueId id);
+
+    // Short lowercase key (none, ssao, xegtao, rtao, fsao, cortao): presets, CLI and output file names.
+    const char* GetAoTechniqueKey(AoTechniqueId id);
+
+    // key=value parameters, the same keys SetOption accepts.
+    using AoOptionList = std::vector<std::pair<std::string, float>>;
 
     // False only for RTAO when the device lacks RayQuery.
     bool IsAoTechniqueAvailable(AoTechniqueId id, bool rayTracingSupported = true);
@@ -91,6 +100,11 @@ namespace ao_lab
 
         // Sets a named parameter (command line `-optA key=value`, later: presets). Returns false for unknown keys.
         virtual bool SetOption(const char* key, float value) { (void)key; (void)value; return false; }
+
+        // Every parameter SetOption understands (except one-shot actions such as XeGTAO "preset" and per-debug-output
+        // display scales), in an order that SetOption can replay on a fresh instance. defaults = true reports the values
+        // of a newly created instance instead of the current ones (used to name output files by what was changed).
+        virtual void GetOptions(AoOptionList& out, bool defaults = false) const { (void)out; (void)defaults; }
 
         // Called when render targets are recreated or shaders are reloaded. Parameters survive; GPU objects are rebuilt lazily.
         virtual void InvalidateResources() {}

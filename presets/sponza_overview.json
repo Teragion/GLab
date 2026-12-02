@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "sponza_overview",
+  "scene": "glTF-Sample-Assets/Models/Sponza/glTF/Sponza.gltf",
+  "camera": {"position": [9, 1.6, -1.2], "target": [-4, 3.5, 1.5]},
+  "radius": 0.5,
+  "techniqueA": {"id": "xegtao", "options": {"temporalNoise": 0}},
+  "render": {"antiAliasing": "none", "exposure": 0.05},
+  "reference": {"enabled": true, "samples": 256}
+}

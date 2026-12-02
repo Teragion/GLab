@@ -42,6 +42,7 @@ namespace ao_lab
         // Keys: spatialPasses, depthSigma, normalPower, temporal, temporalAlpha,
         // temporalDepthThresh, temporalNormalThresh, clampHistory
         static bool SetOption(Settings& settings, const char* key, float value);
+        static void GetOptions(const Settings& settings, AoOptionList& out);
 
     private:
         struct Pipelines

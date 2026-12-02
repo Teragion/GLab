@@ -1,0 +1,18 @@
+{
+  "output": "out/batch/sponza_techniques",
+  "outputs": ["lit", "visibility", "bentNormal", "diff", "bentError"],
+  "warmupFrames": 60,
+  "base": "../presets/sponza_overview.json",
+  "runs": [
+    {"name": "overview"},
+    {"name": "foliage", "camera": {"position": null, "target": null, "preset": 2}}
+  ],
+  "variants": [
+    {"name": "ssao", "techniqueA": {"id": "ssao", "options": {"directional": 1, "temporalNoise": null}}},
+    {"name": "xegtao", "techniqueA": {"id": "xegtao"}},
+    {"name": "xegtao_gt", "techniqueA": {"id": "xegtao", "options": {"preset": 1}}},
+    {"name": "fsao_st", "techniqueA": {"id": "fsao", "options": {"spatialPasses": 1, "temporal": 1}}},
+    {"name": "cortao", "techniqueA": {"id": "cortao"}},
+    {"name": "rtao_matched", "techniqueA": {"id": "rtao", "options": {"mode": 1, "temporalNoise": null}}}
+  ]
+}

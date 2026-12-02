@@ -283,4 +283,16 @@ namespace ao_lab
         else return false;
         return true;
     }
+
+    void AoSpatiotemporalFilter::GetOptions(const Settings& settings, AoOptionList& out)
+    {
+        out.emplace_back("spatialPasses", float(settings.spatialPasses));
+        out.emplace_back("depthSigma", settings.depthSigma);
+        out.emplace_back("normalPower", settings.normalPower);
+        out.emplace_back("temporal", settings.temporalEnabled ? 1.f : 0.f);
+        out.emplace_back("temporalAlpha", settings.temporalAlpha);
+        out.emplace_back("temporalDepthThresh", settings.temporalDepthThresh);
+        out.emplace_back("temporalNormalThresh", settings.temporalNormalThresh);
+        out.emplace_back("clampHistory", settings.clampHistory ? 1.f : 0.f);
+    }
 }

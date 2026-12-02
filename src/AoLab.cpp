@@ -75,6 +75,8 @@
 #include "lighting/AoLabLightingPass.h"
 #include "hotreload/ShaderHotReload.h"
 #include "env/EnvironmentProbe.h"
+#include "preset/LabPreset.h"
+#include <optional>
 #include <unordered_set>
 
 using namespace donut;
@@ -111,6 +113,9 @@ static bool g_CameraOverride = false;      // -camera px py pz tx ty tz: first-p
 static dm::float3 g_CameraPosition;
 static dm::float3 g_CameraTarget;
 static int g_CameraPresetOverride = 0;     // -camPreset <1..N>: jump to a numbered camera preset on load
+static std::string g_StartupPresetPath;    // -preset <file.json>: apply an experiment preset on startup (plan §9)
+static std::string g_BatchPath;            // -batch <file.json>: run a batch plan, then exit
+static std::string g_SavePresetPath;       // -savePreset <file.json>: save the state as a preset (when -screenshot would fire) and exit
 
 struct CameraPreset
 {
@@ -417,6 +422,28 @@ private:
     std::vector<std::shared_ptr<LightProbe>> m_ActiveLightProbes;
     std::unordered_set<const Light*>    m_DisabledLights;
     int                                 m_AddedLightCount = 0;
+    std::unordered_set<const Light*>    m_AddedLights;           // lights from AddLight (UI, -pointLight, presets): presets replace them
+
+    // Plan §9: experiment presets and batch runs
+    std::optional<LabPreset>            m_PendingPreset;         // applied in SceneLoaded() once its scene has loaded
+    struct { bool valid = false; dm::float3 position, direction, target; } m_LookAt;  // last LookAt: presets save its target while the camera has not moved
+    int                                 m_FramesSincePresetApplied = 0;
+    bool                                m_AutoPresetSaved = false;
+    std::string                         m_PresetStatus;
+    struct BatchState
+    {
+        enum class Phase { Apply, Warmup, Capture };
+        bool active = false;
+        bool exitWhenDone = false;
+        BatchPlan plan;
+        size_t runIndex = 0;
+        Phase phase = Phase::Apply;
+        size_t outputIndex = 0;
+        bool finishRunAfterFrame = false;
+        std::string filePrefix;                                  // absolute, without view key and extension
+        std::vector<std::string> savedFiles;
+        int capturedRuns = 0;
+    }                                   m_Batch;
     std::shared_ptr<LightProbeProcessingPass> m_LightProbePass;
     std::unique_ptr<MaterialIDPass>     m_MaterialIDPass;
     std::unique_ptr<PixelReadbackPass>  m_PixelReadbackPass;
@@ -633,6 +660,17 @@ public:
 		BeginLoadingScene(m_NativeFs, m_CurrentSceneName);
     }
 
+    // First-person LookAt that remembers its exact target: re-deriving the target from position + direction changes the
+    // direction by an ulp or two after normalization, enough to change screen-space AO at edges.
+    void LookAtFirstPerson(const dm::float3& position, const dm::float3& target)
+    {
+        m_FirstPersonCamera.LookAt(position, target);
+        m_LookAt.valid = true;
+        m_LookAt.position = m_FirstPersonCamera.GetPosition();
+        m_LookAt.direction = m_FirstPersonCamera.GetDir();
+        m_LookAt.target = target;
+    }
+
     void CopyActiveCameraToFirstPerson()
     {
         if (m_ui.ActiveSceneCamera)
@@ -715,7 +753,7 @@ public:
         const CameraPreset& preset = m_CameraPresets[index];
         m_ui.ActiveSceneCamera.reset();
         m_ui.UseThirdPersonCamera = false;
-        m_FirstPersonCamera.LookAt(preset.position, preset.target);
+        LookAtFirstPerson(preset.position, preset.target);
         m_ActiveCameraPreset = index;
         log::info("Camera preset %d: %s", index + 1, preset.name.c_str());
         return true;
@@ -850,6 +888,11 @@ public:
 
         if (IsSceneLoaded())
             m_SecondsSinceLoad += fElapsedTimeSeconds;
+
+        // Before Render: a run may switch scenes, which must not happen in the middle of RenderScene
+        // (the loading thread replaces m_Scene)
+        if (m_Batch.active)
+            UpdateBatch();
         
         if (IsSceneLoaded() && m_ui.EnableAnimations)
         {
@@ -882,6 +925,7 @@ public:
         m_SunLight.reset();
         m_ActiveLights.clear();
         m_DisabledLights.clear();
+        m_AddedLights.clear();
         m_ui.SelectedMaterial = nullptr;
         m_ui.SelectedNode = nullptr;
 
@@ -986,7 +1030,7 @@ public:
         {
             m_ui.ActiveSceneCamera.reset();
             m_ui.UseThirdPersonCamera = false;
-            m_FirstPersonCamera.LookAt(g_CameraPosition, g_CameraTarget);
+            LookAtFirstPerson(g_CameraPosition, g_CameraTarget);
         }
         else if (g_CameraPresetOverride > 0)
         {
@@ -1010,6 +1054,14 @@ public:
 
         if (g_PrintSceneGraph)
             PrintSceneGraph(m_Scene->GetSceneGraph()->GetRootNode());
+
+        // A preset that asked for this scene (plan §9) overrides everything above
+        if (m_PendingPreset)
+        {
+            const LabPreset preset = std::move(*m_PendingPreset);
+            m_PendingPreset.reset();
+            ApplyPresetNow(preset);
+        }
     }
 
     void PointThirdPersonCameraAt(const std::shared_ptr<SceneGraphNode>& node)
@@ -1257,12 +1309,16 @@ public:
         }
 
         ++m_FramesSinceLoad;
-        const bool autoCaptureEnabled = !g_AutoScreenshotPath.empty() || !g_MetricsCsvPath.empty();
+        ++m_FramesSincePresetApplied;
+
+        const bool autoCaptureEnabled = !m_Batch.active &&
+            (!g_AutoScreenshotPath.empty() || !g_MetricsCsvPath.empty() || !g_SavePresetPath.empty());
         if (autoCaptureEnabled)
         {
             const bool doneScreenshot = g_AutoScreenshotPath.empty() || m_AutoScreenshotTaken;
             const bool doneMetrics = g_MetricsCsvPath.empty() || m_AutoMetricsExported;
-            if (doneScreenshot && doneMetrics)
+            const bool donePreset = g_SavePresetPath.empty() || m_AutoPresetSaved;
+            if (doneScreenshot && doneMetrics && donePreset)
             {
                 glfwSetWindowShouldClose(GetDeviceManager()->GetWindow(), GLFW_TRUE);
             }
@@ -1271,17 +1327,16 @@ public:
                 const bool timeOrFrameReached = g_AutoScreenshotSeconds > 0.f
                     ? (m_SecondsSinceLoad >= g_AutoScreenshotSeconds)
                     : (m_FramesSinceLoad >= g_AutoScreenshotFrames);
-                const bool refReady = !m_ui.RefEnabled || !m_RefRtao || m_ui.RefMaxSamples <= 0 || m_RefRtao->IsConverged();
-                bool techAReady = true;
-                if (m_AoTechniques[0] && m_AoTechniques[0]->GetId() == AoTechniqueId::RtaoReference)
-                {
-                    auto* rtaoA = static_cast<RtaoTechnique*>(m_AoTechniques[0].get());
-                    if (rtaoA->GetSettings().mode == RtaoTechnique::Mode::Progressive && rtaoA->GetSettings().maxSamples > 0)
-                        techAReady = rtaoA->IsConverged();
-                }
 
-                if (timeOrFrameReached && refReady && techAReady)
+                if (timeOrFrameReached && !m_PendingPreset && IsAccumulationDone())
                 {
+                    if (!g_SavePresetPath.empty() && !m_AutoPresetSaved)
+                    {
+                        std::string error;
+                        if (!SavePresetFile(g_SavePresetPath, error))
+                            log::error("-savePreset: %s", error.c_str());
+                        m_AutoPresetSaved = true;
+                    }
                     if (!g_AutoScreenshotPath.empty() && !m_AutoScreenshotTaken)
                     {
                         m_ui.ScreenshotFileName = g_AutoScreenshotPath;
@@ -1423,7 +1478,12 @@ public:
 
         m_RenderTargets->Clear(m_CommandList);
 
-        if (exposureResetRequired)
+        // Locked exposure (-fixedExposure, "Lock exposure", presets): set the adapted luminance directly instead of letting
+        // eye adaptation converge to it over wall-clock time, so captures do not depend on how many frames were rendered.
+        const ToneMappingParameters& exposureParams = m_ui.ToneMappingParams;
+        if (exposureParams.minAdaptedLuminance == exposureParams.maxAdaptedLuminance)
+            m_ToneMappingPass->ResetExposure(m_CommandList, exposureParams.minAdaptedLuminance);
+        else if (exposureResetRequired)
             m_ToneMappingPass->ResetExposure(m_CommandList, 0.5f);
 
         ForwardShadingPass::Context forwardContext;
@@ -1694,11 +1754,15 @@ public:
             }
         }
 
-        if (!m_ui.ScreenshotFileName.empty() && !g_ScreenshotWithUI) // with -screenshotUI the UI pass saves it
+        if (!m_ui.ScreenshotFileName.empty() && (!g_ScreenshotWithUI || m_Batch.active)) // with -screenshotUI the UI pass saves it
         {
-            SaveTextureToFile(GetDevice(), m_CommonPasses.get(), framebufferTexture, nvrhi::ResourceStates::RenderTarget, m_ui.ScreenshotFileName.c_str());
+            if (!SaveTextureToFile(GetDevice(), m_CommonPasses.get(), framebufferTexture, nvrhi::ResourceStates::RenderTarget, m_ui.ScreenshotFileName.c_str()))
+                log::warning("Could not save '%s'", m_ui.ScreenshotFileName.c_str());
             m_ui.ScreenshotFileName = "";
         }
+
+        if (m_Batch.active && m_Batch.finishRunAfterFrame)
+            FinishBatchRun();
 
         if (m_Pick)
         {
@@ -1776,7 +1840,7 @@ public:
     }
 
     std::shared_ptr<Light> AddLight(int type, const dm::double3& position, const dm::double3& direction,
-        const dm::float3& color, float intensity, float innerAngle = 30.f, float outerAngle = 45.f)
+        const dm::float3& color, float intensity, float innerAngle = 30.f, float outerAngle = 45.f, const std::string& name = {})
     {
         std::shared_ptr<Light> light;
         if (type == LightType_Spot)
@@ -1801,10 +1865,12 @@ public:
         node->SetLeaf(light);
         m_Scene->GetSceneGraph()->Attach(m_Scene->GetSceneGraph()->GetRootNode(), node);
         // The name, position and direction live on the node, so set them after attaching
-        light->SetName((type == LightType_Spot ? "Spot " : "Point ") + std::to_string(++m_AddedLightCount));
+        ++m_AddedLightCount;
+        light->SetName(!name.empty() ? name : (type == LightType_Spot ? "Spot " : "Point ") + std::to_string(m_AddedLightCount));
         light->SetPosition(position);
         if (type == LightType_Spot)
             light->SetDirection(direction);
+        m_AddedLights.insert(light.get());
         return light;
     }
 
@@ -1813,8 +1879,641 @@ public:
         if (!light || light == m_SunLight)
             return; // the sun drives the sky and the CSM; disable it instead
         m_DisabledLights.erase(light.get());
+        m_AddedLights.erase(light.get());
         if (std::shared_ptr<SceneGraphNode> node = light->GetNodeSharedPtr())
             m_Scene->GetSceneGraph()->Detach(node);
+    }
+
+    // --- Experiment presets and batch runs (plan §9) ---------------------------------------------------------------
+
+    std::filesystem::path GetPresetDir() const
+    {
+        return m_MediaDir.parent_path() / "presets";
+    }
+
+    // media/-relative when the file is under media/, otherwise absolute (generic separators)
+    std::string ToMediaRelative(const std::string& path) const
+    {
+        if (path.empty())
+            return path;
+        std::error_code ec;
+        const std::filesystem::path absolute = std::filesystem::absolute(path, ec);
+        const std::filesystem::path relative = std::filesystem::relative(absolute, m_MediaDir, ec);
+        if (!ec && !relative.empty() && *relative.begin() != "..")
+            return relative.generic_string();
+        return absolute.generic_string();
+    }
+
+    // Absolute, media/-relative or working-directory-relative; empty if the file does not exist.
+    std::string ResolveMediaPath(const std::string& path) const
+    {
+        if (path.empty())
+            return path;
+        std::error_code ec;
+        const std::filesystem::path p(path);
+        for (const std::filesystem::path& candidate : { p.is_absolute() ? p : m_MediaDir / p, std::filesystem::absolute(p, ec) })
+        {
+            if (std::filesystem::is_regular_file(candidate, ec))
+                return std::filesystem::absolute(candidate, ec).lexically_normal().generic_string();
+        }
+        return {};
+    }
+
+    static bool IsSameFile(const std::string& a, const std::string& b)
+    {
+        if (a.empty() || b.empty())
+            return false;
+        std::error_code ec;
+        const bool same = std::filesystem::equivalent(a, b, ec);
+        return !ec && same;
+    }
+
+    // The scene list entry for a preset's scene (so the Scene combo shows it), or the resolved path.
+    std::string ResolveScenePath(const std::string& scene) const
+    {
+        const std::string resolved = ResolveMediaPath(scene);
+        if (resolved.empty())
+            return resolved;
+        for (const std::string& candidate : m_SceneFilesAvailable)
+        {
+            if (IsSameFile(candidate, resolved))
+                return candidate;
+        }
+        return resolved;
+    }
+
+    void GetCurrentCameraPose(dm::float3& position, dm::float3& direction) const
+    {
+        if (m_ui.ActiveSceneCamera)
+        {
+            const dm::affine3 viewToWorld = m_ui.ActiveSceneCamera->GetViewToWorldMatrix();
+            position = viewToWorld.m_translation;
+            direction = viewToWorld.m_linear.row2;
+        }
+        else
+        {
+            const BaseCamera& camera = GetActiveCamera();
+            position = camera.GetPosition();
+            direction = camera.GetDir();
+        }
+    }
+
+    LabPreset CapturePreset() const
+    {
+        LabPreset p;
+        p.scene = ToMediaRelative(m_CurrentSceneName);
+
+        dm::float3 position, direction;
+        GetCurrentCameraPose(position, direction);
+        p.hasCamera = true;
+        p.cameraPosition = position;
+        const bool unmoved = m_LookAt.valid && !m_ui.ActiveSceneCamera && !m_ui.UseThirdPersonCamera
+            && all(m_LookAt.position == position) && all(m_LookAt.direction == direction);
+        p.cameraTarget = unmoved ? m_LookAt.target : position + direction;
+
+        p.radius = m_ui.AoRadiusWorld;
+        for (int slot = 0; slot < 2; ++slot)
+        {
+            p.techniques[slot].id = m_ui.AoTechnique[slot];
+            const IAoTechnique* technique = m_AoTechniques[slot].get();
+            if (technique && technique->GetId() == m_ui.AoTechnique[slot])
+                technique->GetOptions(p.techniques[slot].options);
+            else
+                p.techniques[slot].options = m_ui.AoStartupOptions[slot];   // not created yet
+        }
+        p.split = m_ui.AoSplitEnabled;
+        p.splitPosition = m_ui.AoSplitPosition;
+        p.view = m_ui.AoView;
+        p.angleRangeDeg = m_ui.AoAngleRangeDeg;
+        p.diffRange = m_ui.AoDiffRange;
+
+        p.antiAliasing = int(m_ui.AntiAliasingMode);
+        const ToneMappingParameters& tm = m_ui.ToneMappingParams;
+        p.exposure = tm.minAdaptedLuminance == tm.maxAdaptedLuminance ? tm.minAdaptedLuminance : -1.f;
+        p.shadows = m_ui.EnableShadows;
+        p.bloom = m_ui.EnableBloom;
+        p.proceduralSky = m_ui.EnableProceduralSky;
+        p.ambientIntensity = m_ui.AmbientIntensity;
+        p.lighting = m_ui.Lighting;
+
+        p.environment = m_EnvProbe->GetSettings();
+        p.environment.hdrPath = ToMediaRelative(p.environment.hdrPath);
+
+        p.hasLights = true;
+        for (const auto& light : m_Scene->GetSceneGraph()->GetLights())
+        {
+            PresetLight l;
+            l.name = light->GetName();
+            l.type = light->GetLightType();
+            l.enabled = IsLightEnabled(light.get());
+            l.color = light->color;
+            if (l.type == LightType_Directional)
+            {
+                const auto& d = static_cast<const DirectionalLight&>(*light);
+                l.direction = light->GetDirection();
+                l.intensity = d.irradiance;
+                l.angularSize = d.angularSize;
+            }
+            else if (l.type == LightType_Point)
+            {
+                const auto& pt = static_cast<const PointLight&>(*light);
+                l.position = light->GetPosition();
+                l.intensity = pt.intensity;
+                l.radius = pt.radius;
+                l.range = pt.range;
+            }
+            else if (l.type == LightType_Spot)
+            {
+                const auto& sp = static_cast<const SpotLight&>(*light);
+                l.position = light->GetPosition();
+                l.direction = light->GetDirection();
+                l.intensity = sp.intensity;
+                l.radius = sp.radius;
+                l.range = sp.range;
+                l.innerAngle = sp.innerAngle;
+                l.outerAngle = sp.outerAngle;
+            }
+            else
+            {
+                continue;
+            }
+            p.lights.push_back(l);
+        }
+
+        p.reference.enabled = m_ui.RefEnabled;
+        p.reference.samples = m_ui.RefMaxSamples;
+        p.reference.raysPerFrame = m_ui.RefRaysPerFrame;
+        p.reference.seed = m_ui.RefSeed;
+        p.reference.normalBias = m_ui.RefNormalBias;
+        p.reference.alphaTest = m_ui.RefAlphaTest;
+        p.reference.disableJitter = m_ui.RefDisableJitter;
+        p.roi = m_ui.MetricsRoi;
+        return p;
+    }
+
+    // SetDirection goes through a quaternion, so setting the same direction again changes the low bits (and the CSM
+    // with them). Only touch the node when the value really differs.
+    static void SetLightDirection(Light& light, const dm::double3& direction)
+    {
+        const dm::double3 current = light.GetDirection();
+        const dm::double3 wanted = normalize(direction);
+        if (length(current - wanted) > 1e-12)
+            light.SetDirection(wanted);
+    }
+
+    static void SetLightPosition(Light& light, const dm::double3& position)
+    {
+        if (any(light.GetPosition() != position))
+            light.SetPosition(position);
+    }
+
+    static void SetLightFromPreset(Light& light, const PresetLight& l)
+    {
+        light.color = l.color;
+        if (l.type == LightType_Directional)
+        {
+            auto& d = static_cast<DirectionalLight&>(light);
+            SetLightDirection(light, l.direction);
+            d.irradiance = l.intensity;
+            d.angularSize = l.angularSize;
+        }
+        else if (l.type == LightType_Point)
+        {
+            auto& pt = static_cast<PointLight&>(light);
+            SetLightPosition(light, l.position);
+            pt.intensity = l.intensity;
+            pt.radius = l.radius;
+            pt.range = l.range;
+        }
+        else if (l.type == LightType_Spot)
+        {
+            auto& sp = static_cast<SpotLight&>(light);
+            SetLightPosition(light, l.position);
+            SetLightDirection(light, l.direction);
+            sp.intensity = l.intensity;
+            sp.radius = l.radius;
+            sp.range = l.range;
+            sp.innerAngle = l.innerAngle;
+            sp.outerAngle = l.outerAngle;
+        }
+    }
+
+    // The preset's light list is the complete set: added lights are replaced, scene lights are matched by type and
+    // name (in order), and scene lights the preset does not list are switched off.
+    void ApplyPresetLights(const std::vector<PresetLight>& lights)
+    {
+        // GetDirection / GetPosition read the cached world transforms: bring them up to date first (in SceneLoaded the
+        // sun node has just been attached)
+        m_Scene->RefreshSceneGraph(GetFrameIndex());
+
+        std::vector<std::shared_ptr<Light>> sceneLights = m_Scene->GetSceneGraph()->GetLights();
+        for (const auto& light : sceneLights)
+        {
+            if (m_AddedLights.count(light.get()))
+                RemoveLight(light);
+        }
+        m_AddedLights.clear();
+
+        sceneLights = m_Scene->GetSceneGraph()->GetLights();
+        std::vector<bool> matched(sceneLights.size(), false);
+        for (const PresetLight& l : lights)
+        {
+            std::shared_ptr<Light> target;
+            for (size_t i = 0; i < sceneLights.size(); ++i)
+            {
+                if (!matched[i] && sceneLights[i]->GetLightType() == l.type && sceneLights[i]->GetName() == l.name)
+                {
+                    matched[i] = true;
+                    target = sceneLights[i];
+                    break;
+                }
+            }
+            if (!target)
+            {
+                if (l.type == LightType_Directional)
+                {
+                    log::warning("Preset: no directional light named '%s' in this scene, skipped", l.name.c_str());
+                    continue;
+                }
+                target = AddLight(l.type, l.position, l.direction, l.color, l.intensity, l.innerAngle, l.outerAngle, l.name);
+            }
+            SetLightFromPreset(*target, l);
+            SetLightEnabled(target.get(), l.enabled);
+        }
+
+        for (size_t i = 0; i < sceneLights.size(); ++i)
+        {
+            if (!matched[i])
+            {
+                SetLightEnabled(sceneLights[i].get(), false);
+                log::info("Preset: scene light '%s' is not in the preset, switched off", sceneLights[i]->GetName().c_str());
+            }
+        }
+    }
+
+    // Applies everything except the scene (RequestPreset loads that first).
+    void ApplyPresetNow(const LabPreset& p)
+    {
+        if (p.hasCamera)
+        {
+            m_ui.ActiveSceneCamera.reset();
+            m_ui.UseThirdPersonCamera = false;
+            LookAtFirstPerson(p.cameraPosition, p.cameraTarget);
+            m_ActiveCameraPreset = -1;
+        }
+        else if (p.cameraPreset > 0 && !ApplyCameraPreset(p.cameraPreset - 1))
+        {
+            log::warning("Preset: this scene has no camera preset %d", p.cameraPreset);
+        }
+        m_PreviousViewsValid = false;
+        m_PrevViewMatrixValid = false;
+
+        m_ui.AoRadiusWorld = p.radius;
+        for (int slot = 0; slot < 2; ++slot)
+        {
+            // A fresh instance gets the technique's defaults, then the preset's options (EnsureAoTechnique)
+            m_ui.AoTechnique[slot] = p.techniques[slot].id;
+            m_ui.AoStartupOptions[slot] = p.techniques[slot].options;
+            m_AoTechniques[slot].reset();
+        }
+        m_ui.AoSplitEnabled = p.split;
+        m_ui.AoSplitPosition = p.splitPosition;
+        m_ui.AoView = p.view;
+        m_ui.AoAngleRangeDeg = p.angleRangeDeg;
+        m_ui.AoDiffRange = p.diffRange;
+
+        m_ui.AntiAliasingMode = AntiAliasingMode(std::clamp(p.antiAliasing, 0, int(AntiAliasingMode::MSAA_8X)));
+        if (m_ui.AntiAliasingMode == AntiAliasingMode::DLSS && !m_ui.DlssAvailable)
+            m_ui.AntiAliasingMode = AntiAliasingMode::TEMPORAL;
+        m_ui.UseDeferredShading = m_ui.AntiAliasingMode < AntiAliasingMode::MSAA_2X;
+
+        const ToneMappingParameters toneMappingDefaults;
+        m_ui.ToneMappingParams.minAdaptedLuminance = p.exposure >= 0.f ? p.exposure : toneMappingDefaults.minAdaptedLuminance;
+        m_ui.ToneMappingParams.maxAdaptedLuminance = p.exposure >= 0.f ? p.exposure : toneMappingDefaults.maxAdaptedLuminance;
+        m_ui.EnableShadows = p.shadows;
+        m_ui.EnableBloom = p.bloom;
+        m_ui.EnableProceduralSky = p.proceduralSky;
+        m_ui.AmbientIntensity = p.ambientIntensity;
+        m_ui.Lighting = p.lighting;
+
+        EnvironmentProbe::Settings env = p.environment;
+        if (!env.hdrPath.empty())
+        {
+            const std::string resolved = ResolveMediaPath(env.hdrPath);
+            if (resolved.empty())
+                log::warning("Preset: environment map '%s' not found", env.hdrPath.c_str());
+            else
+                env.hdrPath = resolved;
+        }
+        m_EnvProbe->GetSettings() = env;
+
+        if (p.hasLights)
+            ApplyPresetLights(p.lights);
+
+        m_ui.RefEnabled = p.reference.enabled;
+        m_ui.RefMaxSamples = p.reference.samples;
+        m_ui.RefRaysPerFrame = p.reference.raysPerFrame;
+        m_ui.RefSeed = p.reference.seed;
+        m_ui.RefNormalBias = p.reference.normalBias;
+        m_ui.RefAlphaTest = p.reference.alphaTest;
+        m_ui.RefDisableJitter = p.reference.disableJitter;
+        m_ui.RefFrozen = false;
+        m_ui.MetricsRoi = p.roi;
+        if (m_AoMetricsPass)
+            m_AoMetricsPass->ResetMetrics();
+
+        m_FramesSincePresetApplied = 0;
+        log::info("Applied preset '%s'", p.name.c_str());
+    }
+
+    // Loads the preset's scene first if needed; the rest is applied once that scene has loaded.
+    bool RequestPreset(const LabPreset& p, std::string& error)
+    {
+        if (!p.scene.empty())
+        {
+            const std::string scenePath = ResolveScenePath(p.scene);
+            if (scenePath.empty())
+            {
+                error = "scene '" + p.scene + "' not found";
+                return false;
+            }
+            if (!IsSameFile(scenePath, m_CurrentSceneName))
+            {
+                if (IsSceneLoading())
+                {
+                    error = "another scene is still loading";
+                    return false;
+                }
+                m_PendingPreset = p;
+                SetCurrentSceneName(scenePath);
+                return true;
+            }
+        }
+        if (!IsSceneLoaded())
+        {
+            m_PendingPreset = p;
+            return true;
+        }
+        ApplyPresetNow(p);
+        return true;
+    }
+
+    bool LoadPresetFile(const std::filesystem::path& path, std::string& error)
+    {
+        Json::Value root;
+        LabPreset preset;
+        std::vector<std::string> warnings;
+        if (!ao_lab::LoadPresetFile(path, root, error) || !PresetFromJson(root, preset, error, &warnings))
+            return false;
+        for (const std::string& w : warnings)
+            log::warning("%s: %s", path.generic_string().c_str(), w.c_str());
+        if (preset.name.empty())
+            preset.name = path.stem().generic_string();
+        return RequestPreset(preset, error);
+    }
+
+    bool SavePresetFile(const std::filesystem::path& path, std::string& error)
+    {
+        LabPreset preset = CapturePreset();
+        preset.name = path.stem().generic_string();
+        if (!SaveJsonFile(path, PresetToJson(preset), error))
+            return false;
+        log::info("Saved preset '%s'", path.generic_string().c_str());
+        return true;
+    }
+
+    std::vector<std::filesystem::path> ListPresetFiles() const
+    {
+        std::vector<std::filesystem::path> files;
+        std::error_code ec;
+        for (auto it = std::filesystem::recursive_directory_iterator(GetPresetDir(), ec);
+             !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec))
+        {
+            if (it->is_regular_file() && it->path().extension() == ".json")
+                files.push_back(it->path());
+        }
+        std::sort(files.begin(), files.end());
+        return files;
+    }
+
+    const std::string& GetPresetStatus() const { return m_PresetStatus; }
+    void SetPresetStatus(const std::string& status) { m_PresetStatus = status; }
+
+    // Reference converged and progressive RTAO in slot A/B converged: the frame is what a capture should show.
+    bool IsAccumulationDone() const
+    {
+        const bool refReady = !m_ui.RefEnabled || !m_RefRtao || m_ui.RefMaxSamples <= 0 || m_RefRtao->IsConverged();
+        if (!refReady)
+            return false;
+        const int numSlots = m_ui.AoSplitEnabled ? 2 : 1;
+        for (int slot = 0; slot < numSlots; ++slot)
+        {
+            const IAoTechnique* technique = m_AoTechniques[slot].get();
+            if (technique && technique->GetId() == AoTechniqueId::RtaoReference)
+            {
+                auto* rtao = static_cast<const RtaoTechnique*>(technique);
+                if (rtao->GetSettings().mode == RtaoTechnique::Mode::Progressive && rtao->GetSettings().maxSamples > 0 && !rtao->IsConverged())
+                    return false;
+            }
+        }
+        return true;
+    }
+
+    bool AreTexturesLoaded() const
+    {
+        return m_TextureCache->GetNumberOfFinalizedTextures() >= m_TextureCache->GetNumberOfRequestedTextures();
+    }
+
+    // --- batch ---
+
+    bool IsBatchActive() const { return m_Batch.active; }
+
+    std::string GetBatchStatus() const
+    {
+        if (!m_Batch.active)
+            return {};
+        const BatchState& b = m_Batch;
+        const std::string name = b.runIndex < b.plan.runs.size() ? b.plan.runs[b.runIndex].name : std::string();
+        const char* phase = b.phase == BatchState::Phase::Apply ? "loading" : b.phase == BatchState::Phase::Warmup ? "warming up" : "capturing";
+        char buf[256];
+        snprintf(buf, sizeof(buf), "Batch: run %d / %d '%s' (%s, %d frames)", int(b.runIndex + 1), int(b.plan.runs.size()),
+            name.c_str(), phase, m_FramesSincePresetApplied);
+        return buf;
+    }
+
+    bool StartBatch(const std::filesystem::path& path, bool exitWhenDone, std::string& error)
+    {
+        BatchPlan plan;
+        if (!LoadBatchPlan(path, plan, error))
+            return false;
+
+        std::error_code ec;
+        std::filesystem::create_directories(plan.outputDir, ec);
+        if (ec)
+        {
+            error = "cannot create '" + plan.outputDir.generic_string() + "'";
+            return false;
+        }
+        std::filesystem::remove(plan.outputDir / "metrics.csv", ec);   // rows of this batch only
+
+        m_Batch = BatchState();
+        m_Batch.active = true;
+        m_Batch.exitWhenDone = exitWhenDone;
+        m_Batch.plan = std::move(plan);
+        m_PresetStatus.clear();
+        log::info("Batch '%s': %d runs -> %s", path.generic_string().c_str(), int(m_Batch.plan.runs.size()),
+            m_Batch.plan.outputDir.generic_string().c_str());
+        return true;
+    }
+
+    void StopBatch(const std::string& reason)
+    {
+        if (!m_Batch.active)
+            return;
+        m_PresetStatus = reason;
+        log::info("%s", reason.c_str());
+        m_Batch.active = false;
+        if (m_Batch.exitWhenDone)
+            glfwSetWindowShouldClose(GetDeviceManager()->GetWindow(), GLFW_TRUE);
+    }
+
+    // Technique key plus every option that differs from the technique's defaults, e.g. "xegtao-falloffRange0.1-finalValuePower1"
+    std::string TechniqueFileTag(int slot) const
+    {
+        std::string text = GetAoTechniqueKey(m_ui.AoTechnique[slot]);
+        if (const IAoTechnique* technique = m_AoTechniques[slot].get())
+        {
+            AoOptionList current, defaults;
+            technique->GetOptions(current);
+            technique->GetOptions(defaults, true);
+            const std::string tag = MakeOptionTag(current, defaults);
+            if (!tag.empty())
+                text += "-" + tag;
+        }
+        return text;
+    }
+
+    // Called at the start of every frame while a batch is active.
+    void UpdateBatch()
+    {
+        BatchState& b = m_Batch;
+        if (b.runIndex >= b.plan.runs.size())
+        {
+            StopBatch("Batch done: " + std::to_string(b.capturedRuns) + " of " + std::to_string(b.plan.runs.size())
+                + " runs in " + b.plan.outputDir.generic_string());
+            return;
+        }
+        const BatchRun& run = b.plan.runs[b.runIndex];
+
+        if (b.phase == BatchState::Phase::Apply)
+        {
+            if (IsSceneLoading())
+                return;
+            LabPreset preset;
+            std::string error;
+            if (!PresetFromJson(run.preset, preset, error) || !RequestPreset(preset, error))
+            {
+                log::error("Batch run '%s': %s", run.name.c_str(), error.c_str());
+                ++b.runIndex;
+                return;
+            }
+            b.phase = BatchState::Phase::Warmup;
+            return;
+        }
+
+        if (b.phase == BatchState::Phase::Warmup)
+        {
+            if (m_PendingPreset || !IsSceneLoaded())
+                return;
+            const int warmup = b.plan.warmupFrames;
+            const bool timedOut = m_FramesSincePresetApplied > warmup * 4 + 600;
+            if (m_FramesSincePresetApplied < warmup || (!timedOut && (!AreTexturesLoaded() || !IsAccumulationDone())))
+                return;
+            if (timedOut)
+                log::warning("Batch run '%s': textures or accumulation not finished after %d frames, capturing anyway",
+                    run.name.c_str(), m_FramesSincePresetApplied);
+
+            char index[16];
+            snprintf(index, sizeof(index), "%03d", int(b.runIndex + 1));
+            std::string stem = std::string(index) + "_" + run.name + "_" + TechniqueFileTag(0);
+            if (m_ui.AoSplitEnabled)
+                stem += "_vs_" + TechniqueFileTag(1);
+            stem += "_r" + FormatCompact(m_ui.AoRadiusWorld);
+            b.filePrefix = (b.plan.outputDir / SanitizeFileName(stem)).generic_string();
+            b.outputIndex = 0;
+            b.savedFiles.clear();
+            b.phase = BatchState::Phase::Capture;
+        }
+
+        // Capture: one view per frame; RenderScene saves the screenshot at the end of the frame
+        while (b.outputIndex < b.plan.outputs.size())
+        {
+            const AoDebugView view = b.plan.outputs[b.outputIndex++];
+            if (AoDebugViewNeedsReference(view) && !m_RefValid)
+                continue;   // no reference in this run
+            m_ui.AoView = view;
+            m_ui.ScreenshotFileName = b.filePrefix + "_" + GetAoDebugViewKey(view) + b.plan.imageExtension;
+            b.savedFiles.push_back(std::filesystem::path(m_ui.ScreenshotFileName).filename().generic_string());
+            break;
+        }
+        if (b.outputIndex >= b.plan.outputs.size())
+            b.finishRunAfterFrame = true;
+    }
+
+    // After the last capture frame was submitted: metrics rows, the preset as captured, next run.
+    void FinishBatchRun()
+    {
+        BatchState& b = m_Batch;
+        b.finishRunAfterFrame = false;
+        const BatchRun& run = b.plan.runs[b.runIndex];
+
+        LabPreset requested;
+        std::string error;
+        PresetFromJson(run.preset, requested, error);
+
+        if (b.plan.metrics && m_RefValid && m_AoMetricsPass)
+        {
+            const int numSlots = m_ui.AoSplitEnabled ? 2 : 1;
+            for (int slot = 0; slot < numSlots; ++slot)
+            {
+                BatchCsvRow row;
+                row.run = int(b.runIndex + 1);
+                row.runName = run.name;
+                row.scene = std::filesystem::path(m_CurrentSceneName).filename().generic_string();
+                row.slot = slot;
+                row.technique = GetAoTechniqueKey(m_ui.AoTechnique[slot]);
+                const std::string fileTag = TechniqueFileTag(slot);
+                row.tag = fileTag.size() > row.technique.size() ? fileTag.substr(row.technique.size() + 1) : std::string();
+                row.radius = m_ui.AoRadiusWorld;
+                row.refSamples = m_RefRtao ? m_RefRtao->GetAccumulatedSamples() : 0u;
+                row.roi = m_ui.MetricsRoi;
+                m_GpuTimers[slot].Poll();
+                row.gpuMs = m_GpuTimers[slot].HasSample() ? m_GpuTimers[slot].GetSmoothedMs() : 0.f;
+                row.filePrefix = std::filesystem::path(b.filePrefix).filename().generic_string();
+                row.metrics = m_AoMetricsPass->ReadbackSync(slot);
+                if (!row.metrics.valid || !AppendBatchCsvRow(b.plan.outputDir / "metrics.csv", row))
+                {
+                    log::warning("Batch run '%s': no metrics for slot %c", run.name.c_str(), slot == 0 ? 'A' : 'B');
+                    continue;
+                }
+                log::info("Batch [%s, %s]: meanV=%.5f/%.5f bias=%+.5f MAE=%.5f RMSE=%.5f bentErr=%.3f deg gpu=%.3f ms",
+                    run.name.c_str(), row.technique.c_str(), row.metrics.meanVTest, row.metrics.meanVRef, row.metrics.bias,
+                    row.metrics.mae, row.metrics.rmse, row.metrics.bentAngleMeanDeg, row.gpuMs);
+            }
+        }
+
+        // The state as it was captured, next to the images (the batch switched views: keep the one the run asked for)
+        LabPreset captured = CapturePreset();
+        captured.name = run.name;
+        captured.view = requested.view;
+        m_ui.AoView = requested.view;
+        if (!SaveJsonFile(b.filePrefix + ".json", PresetToJson(captured), error))
+            log::warning("Batch: %s", error.c_str());
+
+        log::info("Batch run %d/%d '%s': %d images", int(b.runIndex + 1), int(b.plan.runs.size()), run.name.c_str(), int(b.savedFiles.size()));
+        ++b.capturedRuns;
+        ++b.runIndex;
+        b.phase = BatchState::Phase::Apply;
     }
 
     // Rebuilds every pass that uses AO Lab shaders after the hot reload installed new binaries.
@@ -2565,6 +3264,82 @@ private:
         }
     }
 
+    // Plan §9: save / load experiment presets (JSON) and run batch plans
+    void BuildPresetSection()
+    {
+        std::string error;
+        const std::filesystem::path presetDir = m_app->GetPresetDir();
+
+        if (ImGui::Button("Save preset..."))
+        {
+            std::string fileName;
+            if (FileDialog(false, "Preset (*.json)\0*.json\0All files\0*.*\0\0", fileName))
+            {
+                if (std::filesystem::path(fileName).extension().empty())
+                    fileName += ".json";
+                m_app->SetPresetStatus(m_app->SavePresetFile(fileName, error) ? "Saved " + fileName : "Save failed: " + error);
+            }
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Scene, camera, environment, lights, techniques A/B with all parameters, lighting switches,\n"
+                "reference and ROI. Presets in %s are listed below.", presetDir.generic_string().c_str());
+        ImGui::SameLine();
+        if (ImGui::Button("Load preset..."))
+        {
+            std::string fileName;
+            if (FileDialog(true, "Preset (*.json)\0*.json\0All files\0*.*\0\0", fileName))
+                m_app->SetPresetStatus(m_app->LoadPresetFile(fileName, error) ? "Loaded " + fileName : "Load failed: " + error);
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(m_app->IsBatchActive());
+        if (ImGui::Button("Run batch..."))
+        {
+            std::string fileName;
+            if (FileDialog(true, "Batch plan (*.json)\0*.json\0All files\0*.*\0\0", fileName) && !m_app->StartBatch(fileName, false, error))
+                m_app->SetPresetStatus("Batch failed: " + error);
+        }
+        ImGui::EndDisabled();
+
+        const std::vector<std::filesystem::path> presets = m_app->ListPresetFiles();
+        if (!presets.empty())
+        {
+            static int selected = 0;
+            selected = std::clamp(selected, 0, int(presets.size()) - 1);
+            std::vector<std::string> labels;
+            for (const auto& path : presets)
+            {
+                std::error_code ec;
+                labels.push_back(std::filesystem::relative(path, presetDir, ec).generic_string());
+            }
+            if (ImGui::BeginCombo("presets/", labels[selected].c_str()))
+            {
+                for (int i = 0; i < int(labels.size()); ++i)
+                {
+                    if (ImGui::Selectable(labels[i].c_str(), i == selected))
+                        selected = i;
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Load"))
+            {
+                const std::filesystem::path& path = presets[selected];
+                m_app->SetPresetStatus(m_app->LoadPresetFile(path, error) ? "Loaded " + labels[selected] : "Load failed: " + error);
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Batch plans (with \"runs\") are not presets: use Run batch.");
+        }
+
+        if (m_app->IsBatchActive())
+        {
+            ImGui::TextColored(ImVec4(0.9f, 0.9f, 0.4f, 1.f), "%s", m_app->GetBatchStatus().c_str());
+            if (ImGui::Button("Stop batch"))
+                m_app->StopBatch("Batch stopped");
+        }
+        if (!m_app->GetPresetStatus().empty())
+            ImGui::TextDisabled("%s", m_app->GetPresetStatus().c_str());
+    }
+
     void BuildShaderReloadSection()
     {
         ShaderHotReload* hotReload = m_app->GetShaderHotReload();
@@ -2750,6 +3525,12 @@ private:
         }
 
         ImGui::Separator();
+        if (ImGui::CollapsingHeader("Presets & batch"))
+        {
+            ImGui::PushID("Presets");
+            BuildPresetSection();
+            ImGui::PopID();
+        }
         if (ImGui::CollapsingHeader("Reference (RTAO) & Metrics", ImGuiTreeNodeFlags_DefaultOpen))
         {
             ImGui::PushID("RefMetrics");
@@ -3044,24 +3825,9 @@ protected:
     }
 };
 
-// -lit keys: bentDiffuse (0..1), so (0 none, 1 multiply, 2 Lagarde, 3 cone), specCone (0 simple, 1 GGX half-max),
-// multiBounce (0 none, 1 Jimenez, 2 geometric), energy (0/1), microShadow (0/1), microSoftness (deg), microStrength,
-// roughness, metalness (< 0 = no override)
-static bool SetLightingOption(AoLightingSettings& s, const std::string& key, float value)
-{
-    if (key == "bentDiffuse")        s.bentNormalDiffuse = value;
-    else if (key == "so")            s.specularOcclusion = AoLightingSettings::SpecularOcclusion(std::clamp(int(value), 0, 3));
-    else if (key == "specCone")      s.specularCone = AoLightingSettings::SpecularCone(std::clamp(int(value), 0, 1));
-    else if (key == "multiBounce")   s.multiBounce = AoLightingSettings::MultiBounce(std::clamp(int(value), 0, 2));
-    else if (key == "energy")        s.energyCompensation = value != 0.f;
-    else if (key == "microShadow")   s.microShadow = value != 0.f;
-    else if (key == "microSoftness") s.microShadowSoftnessDeg = value;
-    else if (key == "microStrength") s.microShadowStrength = value;
-    else if (key == "roughness")     s.roughnessOverride = value;
-    else if (key == "metalness")     s.metalnessOverride = value;
-    else return false;
-    return true;
-}
+// -lit keys (ao_lab::SetLightingOption in preset/LabPreset.cpp): bentDiffuse (0..1), so (0 none, 1 multiply, 2 Lagarde,
+// 3 cone), specCone (0 simple, 1 GGX half-max), multiBounce (0 none, 1 Jimenez, 2 geometric), energy (0/1),
+// microShadow (0/1), microSoftness (deg), microStrength, roughness, metalness (< 0 = no override)
 
 bool ProcessCommandLine(int argc, const char* const* argv, DeviceCreationParameters& deviceParams, std::string& sceneName, UIData& ui)
 {
@@ -3261,6 +4027,19 @@ bool ProcessCommandLine(int argc, const char* const* argv, DeviceCreationParamet
         {
             g_CameraPresetOverride = std::max(1, std::stoi(argv[++i]));
         }
+        // Presets and batch runs (plan §9)
+        else if (!strcmp(argv[i], "-preset") && i + 1 < argc)
+        {
+            g_StartupPresetPath = argv[++i];
+        }
+        else if (!strcmp(argv[i], "-batch") && i + 1 < argc)
+        {
+            g_BatchPath = argv[++i];
+        }
+        else if (!strcmp(argv[i], "-savePreset") && i + 1 < argc)
+        {
+            g_SavePresetPath = argv[++i];
+        }
         else if (argv[i][0] != '-')
         {
             sceneName = argv[i];
@@ -3361,9 +4140,48 @@ int main(int __argc, const char* const* __argv)
         }
     }
 
+    // -preset / -batch: start with the (first) preset's scene, so the default scene is not loaded first
+    if (sceneName.empty() && (!g_StartupPresetPath.empty() || !g_BatchPath.empty()))
+    {
+        Json::Value presetJson;
+        std::string error;
+        if (!g_BatchPath.empty())
+        {
+            BatchPlan plan;
+            if (LoadBatchPlan(g_BatchPath, plan, error))
+                presetJson = plan.runs.front().preset;
+        }
+        else
+        {
+            ao_lab::LoadPresetFile(g_StartupPresetPath, presetJson, error);
+        }
+        const std::string scene = presetJson.isObject() && presetJson["scene"].isString() ? presetJson["scene"].asString() : std::string();
+        if (!scene.empty())
+        {
+            const std::filesystem::path mediaDir = app::GetDirectoryWithExecutable().parent_path() / "media";
+            std::error_code ec;
+            const std::filesystem::path inMedia = mediaDir / scene;
+            sceneName = std::filesystem::is_regular_file(inMedia, ec) ? inMedia.lexically_normal().generic_string() : scene;
+        }
+    }
+
     {
         std::shared_ptr<AoLab> demo = std::make_shared<AoLab>(deviceManager, uiData, sceneName);
         std::shared_ptr<UIRenderer> gui = std::make_shared<UIRenderer>(deviceManager, demo, uiData);
+
+        std::string presetError;
+        if (!g_BatchPath.empty())
+        {
+            if (!demo->StartBatch(g_BatchPath, true, presetError))
+            {
+                log::error("-batch %s: %s", g_BatchPath.c_str(), presetError.c_str());
+                glfwSetWindowShouldClose(deviceManager->GetWindow(), GLFW_TRUE);
+            }
+        }
+        else if (!g_StartupPresetPath.empty() && !demo->LoadPresetFile(g_StartupPresetPath, presetError))
+        {
+            log::error("-preset %s: %s", g_StartupPresetPath.c_str(), presetError.c_str());
+        }
 
         gui->Init(demo->GetShaderFactory());
 

@@ -34,6 +34,7 @@ namespace ao_lab
         // Keys: numPairs, numSteps, thickness, depthBias, normalBias, temporalNoise, stepJitter,
         // plus AoSpatiotemporalFilter keys (spatialPasses, depthSigma, normalPower, temporal, temporalAlpha, ...).
         bool SetOption(const char* key, float value) override;
+        void GetOptions(AoOptionList& out, bool defaults = false) const override;
 
         void ResetHistory() override;
         void InvalidateResources() override;

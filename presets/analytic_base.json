@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "analytic_base",
+  "scene": "ao_test_analytic/ao_test_analytic.gltf",
+  "camera": {"preset": 1},
+  "radius": 0.5,
+  "techniqueA": {"id": "xegtao", "options": {"temporalNoise": 0}},
+  "render": {"antiAliasing": "none", "exposure": 0.05},
+  "reference": {"enabled": true, "samples": 256}
+}

@@ -77,6 +77,7 @@ namespace ao_lab
         // temporalNoise (0/1), debug (DebugOutput), debugScale, debugMip,
         // plus AoSpatiotemporalFilter keys (spatialPasses, temporal, ...).
         bool SetOption(const char* key, float value) override;
+        void GetOptions(AoOptionList& out, bool defaults = false) const override;
 
         void ResetHistory() override;
         void InvalidateResources() override;

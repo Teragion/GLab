@@ -171,6 +171,19 @@ namespace ao_lab
         return true;
     }
 
+    void FsaoTechnique::GetOptions(AoOptionList& out, bool defaults) const
+    {
+        const Settings s = defaults ? Settings() : m_Settings;
+        out.emplace_back("numPairs", float(s.numPairs));
+        out.emplace_back("numSteps", float(s.numSteps));
+        out.emplace_back("thickness", s.thickness);
+        out.emplace_back("depthBias", s.depthBias);
+        out.emplace_back("normalBias", s.normalBias);
+        out.emplace_back("temporalNoise", s.temporalNoise ? 1.f : 0.f);
+        out.emplace_back("stepJitter", s.stepJitter ? 1.f : 0.f);
+        AoSpatiotemporalFilter::GetOptions(s.denoise, out);
+    }
+
     void FsaoTechnique::DrawUI()
     {
         ImGui::SliderInt("Direction pairs", &m_Settings.numPairs, 1, 16);

@@ -315,6 +315,20 @@ namespace ao_lab
         return true;
     }
 
+    void RtaoTechnique::GetOptions(AoOptionList& out, bool defaults) const
+    {
+        // "mode" first: switching to Matched also resets raysPerFrame, which is restored right after.
+        const Settings s = defaults ? Settings() : m_Settings;
+        out.emplace_back("mode", s.mode == Mode::Matched ? 1.f : 0.f);
+        out.emplace_back("raysPerFrame", float(s.raysPerFrame));
+        out.emplace_back("maxSamples", float(s.maxSamples));
+        out.emplace_back("seed", float(s.seed));
+        out.emplace_back("normalBias", s.normalBias);
+        out.emplace_back("tMin", s.tMin);
+        out.emplace_back("alphaTest", s.alphaTest ? 1.f : 0.f);
+        AoSpatiotemporalFilter::GetOptions(s.denoise, out);
+    }
+
     void RtaoTechnique::DrawUI()
     {
         if (!m_Context.rayTracingSupported)

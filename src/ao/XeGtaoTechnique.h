@@ -76,6 +76,7 @@ namespace ao_lab
         // preset (0 XeGTAO defaults, 1 ground truth),
         // debug (DebugOutput), debugScale, debugMip
         bool SetOption(const char* key, float value) override;
+        void GetOptions(AoOptionList& out, bool defaults = false) const override;
 
         void InvalidateResources() override;
         bool CreatePipelines() override;

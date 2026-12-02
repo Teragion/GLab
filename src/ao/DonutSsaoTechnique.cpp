@@ -107,6 +107,17 @@ namespace ao_lab
         return true;
     }
 
+    void DonutSsaoTechnique::GetOptions(AoOptionList& out, bool defaults) const
+    {
+        const render::SsaoParameters params = defaults ? render::SsaoParameters() : m_Params;
+        out.emplace_back("amount", params.amount);
+        out.emplace_back("surfaceBias", params.surfaceBias);
+        out.emplace_back("powerExponent", params.powerExponent);
+        out.emplace_back("backgroundViewDepth", params.backgroundViewDepth);
+        out.emplace_back("directional", (defaults ? false : m_DirectionalOcclusion) ? 1.f : 0.f);
+        out.emplace_back("bentNormalK", defaults ? 1.f : m_BentNormalStrength);
+    }
+
     void DonutSsaoTechnique::DrawUI()
     {
         ImGui::SliderFloat("Amount", &m_Params.amount, 0.f, 4.f);

@@ -42,6 +42,8 @@ GLab pins an official Donut commit in `external/donut`. Run the following steps 
 | `src/metrics/` | `AoMetricsPass` (GPU error reduction, ROI, CSV export) and `GpuTimer` (`nvrhi::ITimerQuery`) |
 | `src/debug/AoDebugPass.*` | Full-screen AO debug views (including reference diff views 5/6) and the A/B split compose pass |
 | `src/lighting/AoLabLightingPass.*`, `shaders/lighting/` | Copy of Donut's `DeferredLightingPass` reading `AO_BentNormal`; bent-normal lighting switches (`ao_lighting.hlsli`) |
+| `src/preset/LabPreset.*` | Experiment presets (JSON) and batch plans: parsing, merging, file naming, batch metrics CSV |
+| `presets/`, `batches/` | Example presets and batch plans |
 | `src/hotreload/ShaderHotReload.*` | Shader file watcher + runtime ShaderMake + staging install |
 | `src/env/EnvironmentProbe.*`, `shaders/env/` | Environment IBL probe (procedural sky or latlong HDR) and HDR background |
 | `media/env/`, `tools/make_test_env.py`, `tools/fetch_env_maps.py` | Environment maps: a generated synthetic test environment, plus two Poly Haven CC0 HDRIs fetched by the script (not in git, see `media/env/README.md`) |
@@ -150,6 +152,73 @@ Progressive RTAO (1024 spp) matches the analytic values within 0.006 on every ti
 
 Third-party scenes other than Sponza (Bistro, San Miguel) go into git-ignored folders under `media/`.
 
+## Presets and batch runs
+
+A **preset** is a JSON file holding everything that decides a frame: scene, camera, shared radius, techniques A/B with all
+their options, split, debug view, AA mode and exposure, lighting switches, environment, lights, RTAO reference settings
+and metrics ROI. AO Lab panel > **Presets & batch**: **Save preset...** writes the current state, **Load preset...** or
+the `presets/` list applies one (loading its scene first if needed). Applying a preset recreates techniques A and B, so
+they start from their defaults plus the preset's options and with empty history.
+
+- Keys left out take their **default** values, not the current ones, so a preset gives the same image whatever was set
+  before. Exceptions: without `"camera"` the camera stays where it is, and without `"lights"` the scene's lights are kept.
+  A `"lights"` list is the complete set: added lights are replaced, scene lights are matched by type and name, and scene
+  lights it does not list are switched off.
+- `"base": "other.json"` starts from another preset (path relative to the file); the file's own keys are merged on top,
+  and `null` removes a key (JSON merge patch).
+- Paths (`scene`, `environment.hdr`) are relative to `media/` when the file is under it.
+- `"camera"` is `{"position": [...], "target": [...]}` or `{"preset": n}` (the scene's camera preset n). A saved preset
+  keeps the exact target it was given (e.g. by `-camera`) while the camera has not moved, so reloading it reproduces
+  the view bit for bit.
+- Technique options use the `-optA` keys; `techniqueA.id` is a technique name or id. Lighting keys are the `-lit` keys.
+  `render.exposure` is a fixed adapted luminance or `"auto"`.
+
+Minimal preset (`presets/analytic_base.json`):
+
+```json
+{
+  "scene": "ao_test_analytic/ao_test_analytic.gltf",
+  "camera": {"preset": 1},
+  "radius": 0.5,
+  "techniqueA": {"id": "xegtao", "options": {"temporalNoise": 0}},
+  "render": {"antiAliasing": "none", "exposure": 0.05},
+  "reference": {"enabled": true, "samples": 256}
+}
+```
+
+A **batch plan** runs presets one after another and saves images, the state as captured and error metrics:
+
+```json
+{
+  "output": "out/batch/analytic_compare",
+  "outputs": ["lit", "visibility", "bentNormal", "diff", "bentError"],
+  "warmupFrames": 60,
+  "base": "../presets/analytic_base.json",
+  "runs": [{"name": "bowl90", "camera": {"preset": 3}}, {"name": "sphere", "camera": {"preset": 5}}],
+  "variants": [
+    {"name": "xegtao_gt", "techniqueA": {"id": "xegtao", "options": {"preset": 1}}},
+    {"name": "cortao_refcap", "techniqueA": {"id": "cortao", "options": {"refCap": 1}}}
+  ]
+}
+```
+
+- Every run is `base` + run + variant (merge patch); with `variants`, each run is combined with each variant. A run can
+  also be just a preset file name. Relative files are looked up next to the batch file first.
+- `outputs` are debug views by key: `lit`, `visibility`, `bentNormal`, `bentNormalAngle`, `coneAngle`, `diff`,
+  `bentError`, `gbufferNormal`, `techniqueDebug`, `specularOcclusion`, `diffuseVisibility`, `microShadow` (or numbers as
+  in `-view`). `diff` and `bentError` are skipped in runs without a reference. `format`: `png` (default) or `bmp`.
+- A run is captured after `warmupFrames` frames, once textures have loaded, the reference has its samples and a
+  progressive RTAO in slot A/B has converged. Each view takes one frame.
+- File names: `<NNN>_<run name>_<technique>[-<options that differ from the defaults>]_r<radius>_<view>.png`, e.g.
+  `003_bowl90_cortao_refcap_cortao-refCap1-temporalNoise0_r0.5_visibility.png`. Long option lists are shortened and get a
+  hash. `<prefix>.json` next to the images is the state as captured (loadable as a preset).
+- `metrics.csv` in the output folder gets one row per run and slot (A, and B in split mode) when a reference is enabled:
+  bias, MAE, RMSE against the reference, bent normal error, GPU time, and the file prefix. It is recreated by each batch.
+- Run from the panel (**Run batch...**) or with `-batch <file>`, which exits when done. `batches/analytic_compare.json`
+  (12 runs, about 15 s) and `batches/sponza_techniques.json` are examples.
+- Locked exposure is now applied immediately instead of adapting over wall-clock time, so captures no longer depend on the
+  frame count.
+
 ## Shader hot reload
 
 Save any file under `shaders/` and the app recompiles and reloads it, usually within half a second. Ctrl+R or the
@@ -190,7 +259,10 @@ Save any file under `shaders/` and the app recompiles and reloads it, usually wi
 | `-env <file>`, `-envRotation <deg>`, `-envIntensity <x>`, `-noEnvIbl` | Environment IBL: HDR/EXR source, rotation, intensity; or off |
 | `-sunIrradiance <x>` | Sun irradiance (0 = off, e.g. to look at IBL or local lights only) |
 | `-lit key=value` | Lighting switches: `bentDiffuse` (0..1), `so` (0 none, 1 multiply, 2 Lagarde, 3 cone), `specCone` (0 simple, 1 GGX), `multiBounce` (0 none, 1 Jimenez, 2 geometric), `energy`, `microShadow`, `microSoftness` (deg), `microStrength`, `roughness`, `metalness` (< 0 = no override) |
-| `-fixedExposure <lum>` | Lock the adapted luminance (auto-exposure off) for brightness comparisons |
+| `-fixedExposure <lum>` | Lock the adapted luminance (auto-exposure off, applied immediately) for brightness comparisons |
+| `-preset <file.json>` | Apply an experiment preset at startup (its scene is loaded instead of the default; the preset wins over other options) |
+| `-savePreset <file.json>` | Save the state as a preset when the auto-capture point is reached (`-screenshotFrames` / `-screenshotTime`), then exit; turns command-line options into a preset |
+| `-batch <file.json>` | Run a batch plan, then exit |
 | `-pointLight x y z r g b intensity` | Add a point light (repeatable) |
 | `-spotLight x y z dx dy dz intensity inner outer` | Add a white spot light; angles in degrees (repeatable) |
 

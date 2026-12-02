@@ -49,14 +49,21 @@ namespace ao_lab
         return (word >> 22u) ^ word;
     }
 
+    static CortaoTechnique::Settings DefaultCortaoSettings()
+    {
+        CortaoTechnique::Settings settings;
+        // The shared spatiotemporal filter is off by default: CORTAO's own filter is the upstream configuration.
+        settings.denoise.spatialPasses = 0;
+        settings.denoise.temporalEnabled = false;
+        return settings;
+    }
+
     CortaoTechnique::CortaoTechnique(const AoContext& context)
         : m_Context(context)
+        , m_Settings(DefaultCortaoSettings())
         , m_Filter(context)
         , m_BindingSets(context.device)
     {
-        // The shared spatiotemporal filter is off by default: CORTAO's own filter is the upstream configuration.
-        m_Settings.denoise.spatialPasses = 0;
-        m_Settings.denoise.temporalEnabled = false;
 
         nvrhi::IDevice* device = context.device;
         m_PrepassConstants = device->createBuffer(nvrhi::utils::CreateVolatileConstantBufferDesc(
@@ -518,6 +525,28 @@ namespace ao_lab
         else if (k == "debugMip")           m_DebugMip = std::clamp(int(value), 0, 7);
         else return AoSpatiotemporalFilter::SetOption(m_Settings.denoise, key, value);
         return true;
+    }
+
+    void CortaoTechnique::GetOptions(AoOptionList& out, bool defaults) const
+    {
+        const Settings s = defaults ? DefaultCortaoSettings() : m_Settings;
+        out.emplace_back("samples", float(c_SampleCounts[std::clamp(s.sampleCountIndex, 0, 3)]));
+        out.emplace_back("rays", float(c_RayCounts[std::clamp(s.rayCountIndex, 0, 2)]));
+        out.emplace_back("lut", s.lookupTables ? 1.f : 0.f);
+        out.emplace_back("worldRadius", s.worldRadius ? 1.f : 0.f);
+        out.emplace_back("screenRatio", s.screenRadiusRatio);
+        out.emplace_back("refCap", s.referenceCap ? 1.f : 0.f);
+        out.emplace_back("mipBias", s.mipBias);
+        out.emplace_back("maxSlope", s.maxSlopeCompensation);
+        out.emplace_back("backfaceThreshold", s.backfaceThreshold);
+        out.emplace_back("backfaceBoost", s.backfaceBoost);
+        out.emplace_back("filter", float(int(s.filter)));
+        out.emplace_back("filterDepth", s.filterDepthSensitivity);
+        out.emplace_back("filterNormal", s.filterNormalSensitivity);
+        out.emplace_back("temporalNoise", s.temporalNoise ? 1.f : 0.f);
+        AoSpatiotemporalFilter::GetOptions(s.denoise, out);
+        out.emplace_back("debug", defaults ? 0.f : float(int(m_Debug)));
+        out.emplace_back("debugMip", defaults ? 0.f : float(m_DebugMip));
     }
 
     void CortaoTechnique::DrawUI()

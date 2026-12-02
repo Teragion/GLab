@@ -390,6 +390,27 @@ namespace ao_lab
         return true;
     }
 
+    void XeGtaoTechnique::GetOptions(AoOptionList& out, bool defaults) const
+    {
+        const Settings s = defaults ? Settings() : m_Settings;
+        out.emplace_back("quality", float(s.quality));
+        out.emplace_back("denoisePasses", float(s.denoisePasses));
+        out.emplace_back("radiusMultiplier", s.radiusMultiplier);
+        out.emplace_back("falloffRange", s.falloffRange);
+        out.emplace_back("sampleDistributionPower", s.sampleDistributionPower);
+        out.emplace_back("thinOccluderCompensation", s.thinOccluderCompensation);
+        out.emplace_back("finalValuePower", s.finalValuePower);
+        out.emplace_back("depthMipSamplingOffset", s.depthMipSamplingOffset);
+        out.emplace_back("depthMipSource", float(int(s.depthMipSource)));
+        out.emplace_back("sliceMode", float(int(s.sliceMode)));
+        out.emplace_back("screenBounds", float(int(s.screenBounds)));
+        out.emplace_back("powerAfterDenoise", s.powerAfterDenoise ? 1.f : 0.f);
+        out.emplace_back("fp32", s.fp32 ? 1.f : 0.f);
+        out.emplace_back("temporalNoise", s.temporalNoise ? 1.f : 0.f);
+        out.emplace_back("debug", defaults ? 0.f : float(int(m_Debug)));
+        out.emplace_back("debugMip", defaults ? 0.f : float(m_DebugMip));
+    }
+
     void XeGtaoTechnique::DrawUI()
     {
         ImGui::Combo("Quality", &m_Settings.quality, "Low (1 slice x 2)\0Medium (2 x 2)\0High (3 x 3)\0Ultra (9 x 3)\0");

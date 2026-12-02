@@ -26,6 +26,7 @@ namespace ao_lab
 
         // Keys: amount, surfaceBias, powerExponent, backgroundViewDepth, directional (0/1), bentNormalK
         bool SetOption(const char* key, float value) override;
+        void GetOptions(AoOptionList& out, bool defaults = false) const override;
 
         void InvalidateResources() override;
 

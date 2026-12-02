@@ -26,6 +26,20 @@ namespace ao_lab
         }
     }
 
+    const char* GetAoTechniqueKey(AoTechniqueId id)
+    {
+        switch (id)
+        {
+        case AoTechniqueId::None:           return "none";
+        case AoTechniqueId::DonutSsao:      return "ssao";
+        case AoTechniqueId::XeGTAO:         return "xegtao";
+        case AoTechniqueId::RtaoReference:  return "rtao";
+        case AoTechniqueId::Fsao:           return "fsao";
+        case AoTechniqueId::Cortao:         return "cortao";
+        default:                            return "unknown";
+        }
+    }
+
     bool IsAoTechniqueAvailable(AoTechniqueId id, bool rayTracingSupported)
     {
         return id != AoTechniqueId::RtaoReference || rayTracingSupported;

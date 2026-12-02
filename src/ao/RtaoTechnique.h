@@ -44,6 +44,7 @@ namespace ao_lab
         // Keys: mode (0 progressive, 1 matched), raysPerFrame, maxSamples, seed, normalBias, tMin, frozen,
         // plus AoSpatiotemporalFilter keys (spatialPasses, depthSigma, normalPower, temporal, temporalAlpha, ...).
         bool SetOption(const char* key, float value) override;
+        void GetOptions(AoOptionList& out, bool defaults = false) const override;
 
         void ResetHistory() override;
         void InvalidateResources() override;
