@@ -116,6 +116,13 @@ static int g_CameraPresetOverride = 0;     // -camPreset <1..N>: jump to a numbe
 static std::string g_StartupPresetPath;    // -preset <file.json>: apply an experiment preset on startup (plan §9)
 static std::string g_BatchPath;            // -batch <file.json>: run a batch plan, then exit
 static std::string g_SavePresetPath;       // -savePreset <file.json>: save the state as a preset (when -screenshot would fire) and exit
+// Deterministic motion for temporal experiments (dynamic objects, camera motion)
+static float g_AnimStartTime = 0.f;        // -animTime <s>: animation clock at scene load
+static float g_FixedDt = -1.f;             // -fixedDt <s>: fixed time step for animations and camera motion (< 0: wall clock)
+static int g_MotionStartFrame = 0;         // -motionStartFrame <n>: animations / camera motion start after n frames since load
+static bool g_CameraVelocityEnabled = false; // -cameraVel vx vy vz: move the first-person camera (m/s, keeps its direction)
+static dm::float3 g_CameraVelocity;
+static int g_AutoScreenshotCount = 1;      // -screenshotCount <n>: save n consecutive frames (<stem>_000<ext>, ...)
 
 struct CameraPreset
 {
@@ -415,6 +422,7 @@ private:
     int                                 m_FramesSinceLoad = 0;
     float                               m_SecondsSinceLoad = 0.f;
     bool                                m_AutoScreenshotTaken = false;
+    int                                 m_AutoScreenshotIndex = 0;
     bool                                m_AutoMetricsExported = false;
     std::unique_ptr<ShaderHotReload>    m_ShaderHotReload;
     std::unique_ptr<EnvironmentProbe>   m_EnvProbe;
@@ -509,7 +517,31 @@ public:
                 std::vector<std::string> extraScenes = FindScenes(*m_NativeFs, entry.path());
                 m_SceneFilesAvailable.insert(m_SceneFilesAvailable.end(), extraScenes.begin(), extraScenes.end());
             }
+
+            // Bistro and San Miguel (tools/fetch_test_scenes.py, git-ignored): glTF only. The RTXDI .scene.json files in
+            // media/bistro/ reference RTXDI-specific content and are not meant for AO Lab.
+            for (const char* folder : { "bistro", "san_miguel" })
+            {
+                if (!std::filesystem::is_directory(mediaDir / folder))
+                    continue;
+                for (const std::string& scene : FindScenes(*m_NativeFs, mediaDir / folder))
+                {
+                    if (string_utils::ends_with(scene, ".gltf") || string_utils::ends_with(scene, ".glb"))
+                        m_SceneFilesAvailable.push_back(scene);
+                }
+            }
+
+            // Scene graphs directly in media/ (e.g. sponza-plus.scene.json: Sponza with two animated BrainStem robots)
+            for (const auto& entry : std::filesystem::directory_iterator(mediaDir))
+            {
+                const std::string name = entry.path().filename().generic_string();
+                if (entry.is_regular_file() && string_utils::ends_with(name, ".scene.json"))
+                    m_SceneFilesAvailable.push_back((mediaDir / name).generic_string());
+            }
         }
+        log::info("Scene menu: %zu scenes", m_SceneFilesAvailable.size());
+        for (const std::string& scene : m_SceneFilesAvailable)
+            log::info("  %s", scene.c_str());
 
         if (sceneName.empty() && m_SceneFilesAvailable.empty())
         {
@@ -615,7 +647,19 @@ public:
         if (sceneName.empty())
             SetCurrentSceneName(app::FindPreferredScene(m_SceneFilesAvailable, "Sponza.gltf"));
         else
-            SetCurrentSceneName(sceneName);
+        {
+            // Use the menu entry for a scene given on the command line, so the Scene combo shows it as selected
+            std::string startScene = sceneName;
+            for (const std::string& candidate : m_SceneFilesAvailable)
+            {
+                if (IsSameFile(candidate, sceneName))
+                {
+                    startScene = candidate;
+                    break;
+                }
+            }
+            SetCurrentSceneName(startScene);
+        }
 
         CreateLightProbes(4);
     }
@@ -905,6 +949,17 @@ public:
 
     virtual void Animate(float fElapsedTimeSeconds) override
     { 
+        if (g_FixedDt >= 0.f)
+            fElapsedTimeSeconds = g_FixedDt;
+        // -motionStartFrame: scene animations and -cameraVel hold still until the history has converged
+        const float motionDt = (m_FramesSinceLoad >= g_MotionStartFrame) ? fElapsedTimeSeconds : 0.f;
+
+        if (g_CameraVelocityEnabled && IsSceneLoaded() && m_LookAt.valid && motionDt > 0.f)
+        {
+            const dm::float3 delta = g_CameraVelocity * motionDt;
+            LookAtFirstPerson(m_LookAt.position + delta, m_LookAt.target + delta);
+        }
+
         if (!m_ui.ActiveSceneCamera)
             GetActiveCamera().Animate(fElapsedTimeSeconds);
 
@@ -921,7 +976,7 @@ public:
         
         if (IsSceneLoaded() && m_ui.EnableAnimations)
         {
-            m_WallclockTime += fElapsedTimeSeconds;
+            m_WallclockTime += motionDt;
 
             for (const auto& anim : m_Scene->GetSceneGraph()->GetAnimations())
             {
@@ -989,7 +1044,7 @@ public:
         
         m_Scene->FinishedLoading(GetFrameIndex());
 
-        m_WallclockTime = 0.f;
+        m_WallclockTime = g_AnimStartTime;
         m_PreviousViewsValid = false;
         m_PrevViewMatrixValid = false;
         m_FramesSinceLoad = 0;
@@ -1366,8 +1421,27 @@ public:
                     }
                     if (!g_AutoScreenshotPath.empty() && !m_AutoScreenshotTaken)
                     {
-                        m_ui.ScreenshotFileName = g_AutoScreenshotPath;
-                        m_AutoScreenshotTaken = true;
+                        if (g_AutoScreenshotCount <= 1)
+                        {
+                            m_ui.ScreenshotFileName = g_AutoScreenshotPath;
+                            m_AutoScreenshotTaken = true;
+                        }
+                        else
+                        {
+                            // Consecutive frames: <stem>_000<ext>, <stem>_001<ext>, ...
+                            const std::filesystem::path path(g_AutoScreenshotPath);
+                            char suffix[16];
+                            snprintf(suffix, sizeof(suffix), "_%03d", m_AutoScreenshotIndex);
+                            m_ui.ScreenshotFileName = (path.parent_path() / (path.stem().string() + suffix + path.extension().string())).string();
+                            m_AutoScreenshotTaken = ++m_AutoScreenshotIndex >= g_AutoScreenshotCount;
+                        }
+                        dm::double3 cameraPos, cameraDir;
+                        GetCameraPose(cameraPos, cameraDir);
+                        if (m_LookAt.valid) // this frame's camera (m_View is updated later in the frame)
+                            cameraPos = dm::double3(m_LookAt.position);
+                        log::info("Auto screenshot '%s': frame %d since load, animation time %.6f s, camera %.6f %.6f %.6f",
+                            m_ui.ScreenshotFileName.c_str(), m_FramesSinceLoad, m_WallclockTime,
+                            cameraPos.x, cameraPos.y, cameraPos.z);
                     }
                     if (!g_MetricsCsvPath.empty() && !m_AutoMetricsExported)
                     {
@@ -4049,6 +4123,32 @@ bool ProcessCommandLine(int argc, const char* const* argv, DeviceCreationParamet
             g_CameraPosition = float3(std::stof(argv[i + 1]), std::stof(argv[i + 2]), std::stof(argv[i + 3]));
             g_CameraTarget = float3(std::stof(argv[i + 4]), std::stof(argv[i + 5]), std::stof(argv[i + 6]));
             i += 6;
+        }
+        else if (!strcmp(argv[i], "-anim"))
+        {
+            ui.EnableAnimations = true;
+        }
+        else if (!strcmp(argv[i], "-animTime") && i + 1 < argc)
+        {
+            g_AnimStartTime = std::stof(argv[++i]);
+        }
+        else if (!strcmp(argv[i], "-fixedDt") && i + 1 < argc)
+        {
+            g_FixedDt = std::stof(argv[++i]);
+        }
+        else if (!strcmp(argv[i], "-motionStartFrame") && i + 1 < argc)
+        {
+            g_MotionStartFrame = std::max(0, std::stoi(argv[++i]));
+        }
+        else if (!strcmp(argv[i], "-cameraVel") && i + 3 < argc)
+        {
+            g_CameraVelocityEnabled = true;
+            g_CameraVelocity = float3(std::stof(argv[i + 1]), std::stof(argv[i + 2]), std::stof(argv[i + 3]));
+            i += 3;
+        }
+        else if (!strcmp(argv[i], "-screenshotCount") && i + 1 < argc)
+        {
+            g_AutoScreenshotCount = std::max(1, std::stoi(argv[++i]));
         }
         else if (!strcmp(argv[i], "-camPreset") && i + 1 < argc)
         {

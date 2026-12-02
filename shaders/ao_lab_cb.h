@@ -190,6 +190,16 @@ struct AoDenoiseConstants
     float   temporalNormalThresh; // minimum dot(N, prevN) for history acceptance
     uint    historyValid;         // 0 on first frame or after ResetHistory
     uint    clampHistory;         // 1: 3x3 neighborhood clamp on visibility to reduce ghosting
+
+    uint    useMotionVectors;     // 1: pixels whose G-buffer motion vector disagrees with the camera reprojection are moving
+    uint    useHistoryLength;     // 1: alpha = max(1 / (n + 1), temporalAlpha) with a per-pixel history length n
+    float   dynamicHistoryCap;    // history length cap for moving pixels (with useHistoryLength)
+    float   mvThresholdPx;        // camera vs motion-vector reprojection distance above which a pixel counts as moving
+
+    float   dynamicDepthScale;    // depth rejection threshold multiplier for moving pixels (no previous depth available)
+    uint    _denoisePad0;
+    uint    _denoisePad1;
+    uint    _denoisePad2;
 };
 
 // ---------------------------------------------------------------------------

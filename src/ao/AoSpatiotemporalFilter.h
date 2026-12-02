@@ -21,6 +21,12 @@ namespace ao_lab
             float temporalDepthThresh = 0.05f; // relative depth rejection threshold
             float temporalNormalThresh = 0.9f; // min dot(N, prevN)
             bool  clampHistory = true;         // 3x3 neighborhood clamp to limit ghosting
+            // Off by default so earlier presets and batch results reproduce:
+            bool  motionVectors = false;       // reproject moving pixels with the G-buffer motion vectors; static pixels keep
+                                               // the camera reprojection (moving = the two disagree by > 0.5 px)
+            bool  historyLength = false;       // per-pixel history length n: alpha = max(1 / (n + 1), temporalAlpha), n = 0
+                                               // after rejection, so disoccluded pixels converge quickly
+            int   dynamicHistoryCap = 4;       // n cap for moving pixels (historyLength + motionVectors): alpha >= 1 / (cap + 1)
         };
 
         explicit AoSpatiotemporalFilter(const AoContext& context);
@@ -40,7 +46,7 @@ namespace ao_lab
         void DrawUI(Settings& settings);
 
         // Keys: spatialPasses, depthSigma, normalPower, temporal, temporalAlpha,
-        // temporalDepthThresh, temporalNormalThresh, clampHistory
+        // temporalDepthThresh, temporalNormalThresh, clampHistory, motionVectors, historyLength, dynamicHistoryCap
         static bool SetOption(Settings& settings, const char* key, float value);
         static void GetOptions(const Settings& settings, AoOptionList& out);
 
@@ -64,6 +70,7 @@ namespace ao_lab
         nvrhi::TextureHandle m_PingPong[2];
         nvrhi::TextureHandle m_HistoryAo[2];
         nvrhi::TextureHandle m_DepthNormal[2];
+        nvrhi::TextureHandle m_HistoryLength[2];   // R16F per-pixel history length (written even when the option is off)
         int m_HistoryIndex = 0;
         bool m_HistoryValid = false;
     };

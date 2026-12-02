@@ -67,8 +67,11 @@ namespace ao_lab
                 Item::Texture_SRV(2),
                 Item::Texture_SRV(3),
                 Item::Texture_SRV(4),
+                Item::Texture_SRV(5),
+                Item::Texture_SRV(6),
                 Item::Texture_UAV(1),
                 Item::Texture_UAV(2),
+                Item::Texture_UAV(3),
             };
             out.temporalLayout = device->createBindingLayout(desc);
 
@@ -98,6 +101,7 @@ namespace ao_lab
         m_PingPong[0] = m_PingPong[1] = nullptr;
         m_HistoryAo[0] = m_HistoryAo[1] = nullptr;
         m_DepthNormal[0] = m_DepthNormal[1] = nullptr;
+        m_HistoryLength[0] = m_HistoryLength[1] = nullptr;
         m_HistoryValid = false;
     }
 
@@ -131,6 +135,12 @@ namespace ao_lab
         m_DepthNormal[0] = m_Context.device->createTexture(desc);
         desc.debugName = "AoDenoise/DepthNormal1";
         m_DepthNormal[1] = m_Context.device->createTexture(desc);
+
+        desc.format = nvrhi::Format::R16_FLOAT;
+        desc.debugName = "AoDenoise/HistoryLength0";
+        m_HistoryLength[0] = m_Context.device->createTexture(desc);
+        desc.debugName = "AoDenoise/HistoryLength1";
+        m_HistoryLength[1] = m_Context.device->createTexture(desc);
 
         m_HistoryValid = false;
         m_BindingSets.Clear();
@@ -178,6 +188,11 @@ namespace ao_lab
         cb.temporalNormalThresh = std::clamp(settings.temporalNormalThresh, -1.f, 1.f);
         cb.historyValid = (m_HistoryValid && inputs.prevView && inputs.prevViewValid) ? 1u : 0u;
         cb.clampHistory = settings.clampHistory ? 1u : 0u;
+        cb.useMotionVectors = (settings.motionVectors && inputs.motionVectors) ? 1u : 0u;
+        cb.useHistoryLength = settings.historyLength ? 1u : 0u;
+        cb.dynamicHistoryCap = float(std::max(settings.dynamicHistoryCap, 0));
+        cb.mvThresholdPx = 0.5f;
+        cb.dynamicDepthScale = 3.f;
 
         nvrhi::ITexture* currentTex = rawAo;
 
@@ -228,8 +243,12 @@ namespace ao_lab
                 nvrhi::BindingSetItem::Texture_SRV(2, currentTex),
                 nvrhi::BindingSetItem::Texture_SRV(3, m_HistoryAo[prevIdx]),
                 nvrhi::BindingSetItem::Texture_SRV(4, m_DepthNormal[prevIdx]),
+                nvrhi::BindingSetItem::Texture_SRV(5, inputs.motionVectors ? inputs.motionVectors
+                    : m_Context.commonPasses->m_BlackTexture.Get()),
+                nvrhi::BindingSetItem::Texture_SRV(6, m_HistoryLength[prevIdx]),
                 nvrhi::BindingSetItem::Texture_UAV(1, m_HistoryAo[currIdx]),
                 nvrhi::BindingSetItem::Texture_UAV(2, m_DepthNormal[currIdx]),
+                nvrhi::BindingSetItem::Texture_UAV(3, m_HistoryLength[currIdx]),
             };
 
             commandList->beginMarker("TemporalAccumulate");
@@ -266,6 +285,15 @@ namespace ao_lab
             ImGui::SliderFloat("History depth thresh", &settings.temporalDepthThresh, 0.005f, 0.25f, "%.3f");
             ImGui::SliderFloat("History normal thresh", &settings.temporalNormalThresh, 0.5f, 0.99f, "%.2f");
             ImGui::Checkbox("Neighborhood clamp", &settings.clampHistory);
+            ImGui::Checkbox("Motion vectors for moving pixels", &settings.motionVectors);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Static pixels keep the camera reprojection. Pixels whose G-buffer motion vector\n"
+                    "disagrees with it by > 0.5 px are reprojected with the motion vector (depth test relaxed x3).");
+            ImGui::Checkbox("History length", &settings.historyLength);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("alpha = max(1 / (n + 1), temporal alpha); n restarts at 0 after rejection.");
+            if (settings.historyLength && settings.motionVectors)
+                ImGui::SliderInt("Moving pixel history cap", &settings.dynamicHistoryCap, 0, 32);
         }
     }
 
@@ -280,6 +308,9 @@ namespace ao_lab
         else if (k == "temporalDepthThresh")  settings.temporalDepthThresh = value;
         else if (k == "temporalNormalThresh") settings.temporalNormalThresh = value;
         else if (k == "clampHistory")         settings.clampHistory = value != 0.f;
+        else if (k == "motionVectors")        settings.motionVectors = value != 0.f;
+        else if (k == "historyLength")        settings.historyLength = value != 0.f;
+        else if (k == "dynamicHistoryCap")    settings.dynamicHistoryCap = std::max(int(value), 0);
         else return false;
         return true;
     }
@@ -294,5 +325,8 @@ namespace ao_lab
         out.emplace_back("temporalDepthThresh", settings.temporalDepthThresh);
         out.emplace_back("temporalNormalThresh", settings.temporalNormalThresh);
         out.emplace_back("clampHistory", settings.clampHistory ? 1.f : 0.f);
+        out.emplace_back("motionVectors", settings.motionVectors ? 1.f : 0.f);
+        out.emplace_back("historyLength", settings.historyLength ? 1.f : 0.f);
+        out.emplace_back("dynamicHistoryCap", float(settings.dynamicHistoryCap));
     }
 }

@@ -1,6 +1,6 @@
 // AO Lab — shared depth/normal-aware spatiotemporal AO denoiser (original GPLv3 implementation).
 // Operates on the unified AO_BentNormal format (RGBA16F: xyz = world bent normal, w = visibility).
-// Used by RTAO (Matched mode) and FSAO (optional denoise).
+// Used by RTAO (Matched mode), FSAO and CORTAO (optional denoise).
 
 #pragma pack_matrix(row_major)
 
@@ -18,10 +18,13 @@ Texture2D<float4> t_Normals         : register(t1);
 Texture2D<float4> t_InputAo         : register(t2);
 Texture2D<float4> t_HistoryAo       : register(t3);
 Texture2D<float4> t_PrevDepthNormal : register(t4);
+Texture2D<float4> t_MotionVectors   : register(t5);   // G-buffer RG16F: previous - current window position
+Texture2D<float>  t_PrevHistoryLength : register(t6);
 
 VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4> u_SpatialOut      : register(u0);
 VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4> u_TemporalOut     : register(u1);
 VK_IMAGE_FORMAT("rgba16f") RWTexture2D<float4> u_CurrDepthNormal : register(u2);
+VK_IMAGE_FORMAT("r16f")    RWTexture2D<float>  u_CurrHistoryLength : register(u3);
 
 float LinearizeDepth(PlanarViewConstants view, float ndcDepth)
 {
@@ -123,6 +126,7 @@ void CSTemporalAccumulate(uint2 dispatchThreadId : SV_DispatchThreadID)
     {
         u_CurrDepthNormal[pixel] = float4(0.0, 0.0, 0.0, 0.0);
         u_TemporalOut[pixel] = float4(0.0, 0.0, 0.0, 1.0);
+        u_CurrHistoryLength[pixel] = 0.0;
         return;
     }
     centerN /= centerNLen;
@@ -135,35 +139,57 @@ void CSTemporalAccumulate(uint2 dispatchThreadId : SV_DispatchThreadID)
     if (g_Const.historyValid == 0 || alpha >= 0.999)
     {
         u_TemporalOut[pixel] = curAo;
+        u_CurrHistoryLength[pixel] = 0.0;
         return;
     }
 
-    // Reproject world position into previous frame's clip space (works regardless of TAA mode).
+    // Camera reprojection: the world position of this pixel, assumed static, in the previous frame (works regardless of
+    // TAA mode). Both matWorldToClip include the TAA jitter, like the G-buffers the AO was computed from.
     float3 worldPos = ReconstructWorldPosition(g_Const.view, float2(pixel) + 0.5, centerDepth);
     float4 prevClip = mul(float4(worldPos, 1.0), g_Const.prevView.matWorldToClip);
-    if (prevClip.w <= 1e-5)
+    bool reprojValid = prevClip.w > 1e-5;
+    float2 prevCoordF = 0.0;   // previous-frame texel coordinate (texel centers at integers)
+    float reprojZ = prevClip.w;
+    if (reprojValid)
     {
-        u_TemporalOut[pixel] = curAo;
-        return;
+        float2 prevNdc = prevClip.xy / prevClip.w;
+        float2 prevUv = float2(prevNdc.x * 0.5 + 0.5, 0.5 - prevNdc.y * 0.5);
+        prevCoordF = prevUv * g_Const.prevView.viewportSize + g_Const.prevView.viewportOrigin - 0.5;
     }
 
-    float2 prevNdc = prevClip.xy / prevClip.w;
-    float2 prevUv = float2(prevNdc.x * 0.5 + 0.5, 0.5 - prevNdc.y * 0.5);
-    if (any(prevUv < 0.0) || any(prevUv > 1.0))
+    // Optional: G-buffer motion vectors (window pixels, previous - current, jitter difference removed). Where they agree
+    // with the camera reprojection the pixel is static and keeps the path above; elsewhere the surface moved, so use the
+    // motion vector, put the TAA jitter difference back, and compare depths without the (unknown) depth change.
+    bool movingPixel = false;
+    if (g_Const.useMotionVectors != 0)
     {
-        u_TemporalOut[pixel] = curAo;
-        return;
+        float2 mv = t_MotionVectors[pixel].xy;
+        float2 mvCoordF = float2(pixel) + mv - (g_Const.view.pixelOffset - g_Const.prevView.pixelOffset);
+        if (!reprojValid || length(mvCoordF - prevCoordF) > g_Const.mvThresholdPx)
+        {
+            movingPixel = true;
+            reprojValid = true;
+            prevCoordF = mvCoordF;
+            reprojZ = centerZ;
+        }
     }
 
-    float2 prevCoordF = prevUv * g_Const.prevView.viewportSize + g_Const.prevView.viewportOrigin - 0.5;
-    int2 prevBase = int2(floor(prevCoordF));
-    float2 f = frac(prevCoordF);
     int2 prevOrigin = int2(g_Const.prevView.viewportOrigin);
     int2 prevMax = prevOrigin + int2(g_Const.prevView.viewportSize) - int2(1, 1);
+    if (!reprojValid || any(prevCoordF < float2(prevOrigin) - 0.5) || any(prevCoordF > float2(prevMax) + 0.5))
+    {
+        u_TemporalOut[pixel] = curAo;
+        u_CurrHistoryLength[pixel] = 0.0;
+        return;
+    }
 
-    float reprojZ = prevClip.w;
+    int2 prevBase = int2(floor(prevCoordF));
+    float2 f = frac(prevCoordF);
+    float depthThresh = g_Const.temporalDepthThresh * (movingPixel ? g_Const.dynamicDepthScale : 1.0);
+
     float4 histSum = 0.0;
     float histW = 0.0;
+    float histLength = 65504.0;   // min over the accepted taps
 
     [unroll]
     for (int j = 0; j <= 1; ++j)
@@ -181,7 +207,7 @@ void CSTemporalAccumulate(uint2 dispatchThreadId : SV_DispatchThreadID)
                 continue;
 
             float relZ = abs(reprojZ - prevDN.w) / max(reprojZ, 0.05);
-            if (relZ > g_Const.temporalDepthThresh)
+            if (relZ > depthThresh)
                 continue;
             if (dot(centerN, prevDN.xyz) < g_Const.temporalNormalThresh)
                 continue;
@@ -190,12 +216,14 @@ void CSTemporalAccumulate(uint2 dispatchThreadId : SV_DispatchThreadID)
             float w = wx * wy;
             histSum += w * t_HistoryAo[tap];
             histW += w;
+            histLength = min(histLength, t_PrevHistoryLength[tap]);
         }
     }
 
     if (histW < 1e-4)
     {
         u_TemporalOut[pixel] = curAo;
+        u_CurrHistoryLength[pixel] = 0.0;
         return;
     }
 
@@ -234,9 +262,15 @@ void CSTemporalAccumulate(uint2 dispatchThreadId : SV_DispatchThreadID)
         }
     }
 
+    // History length: n frames accumulated after this one; moving pixels are capped to bound the lag.
+    float n = min(histLength + 1.0, movingPixel ? g_Const.dynamicHistoryCap : 65504.0);
+    if (g_Const.useHistoryLength != 0)
+        alpha = max(alpha, 1.0 / (n + 1.0));
+
     float outVis = saturate(lerp(histAo.w, curAo.w, alpha));
     float3 outBent = lerp(histAo.xyz, curAo.xyz, alpha);
     float bentLen = length(outBent);
     outBent = (bentLen > 1e-5) ? (outBent / bentLen) : centerN;
     u_TemporalOut[pixel] = float4(outBent, outVis);
+    u_CurrHistoryLength[pixel] = n;
 }
