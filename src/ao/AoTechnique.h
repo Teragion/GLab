@@ -34,6 +34,7 @@ namespace ao_lab
         Ssdo,
         RtaoReference,
         Fsao,
+        Cortao,
 
         Count
     };

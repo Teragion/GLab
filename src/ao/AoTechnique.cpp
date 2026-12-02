@@ -4,6 +4,7 @@
 #include "ao/XeGtaoTechnique.h"
 #include "ao/RtaoTechnique.h"
 #include "ao/FsaoTechnique.h"
+#include "ao/CortaoTechnique.h"
 
 #include <imgui.h>
 
@@ -23,6 +24,7 @@ namespace ao_lab
         case AoTechniqueId::Ssdo:           return "SSDO";
         case AoTechniqueId::RtaoReference:  return "RTAO (reference)";
         case AoTechniqueId::Fsao:           return "FSAO";
+        case AoTechniqueId::Cortao:         return "CORTAO";
         default:                            return "?";
         }
     }
@@ -35,6 +37,7 @@ namespace ao_lab
         case AoTechniqueId::DonutSsao:
         case AoTechniqueId::XeGTAO:
         case AoTechniqueId::Fsao:
+        case AoTechniqueId::Cortao:
             return true;
         case AoTechniqueId::RtaoReference:
             return rayTracingSupported;
@@ -52,6 +55,7 @@ namespace ao_lab
         case AoTechniqueId::XeGTAO:        return std::make_unique<XeGtaoTechnique>(context);
         case AoTechniqueId::RtaoReference: return context.rayTracingSupported ? std::make_unique<RtaoTechnique>(context) : nullptr;
         case AoTechniqueId::Fsao:          return std::make_unique<FsaoTechnique>(context);
+        case AoTechniqueId::Cortao:        return std::make_unique<CortaoTechnique>(context);
         default:                           return nullptr;
         }
     }

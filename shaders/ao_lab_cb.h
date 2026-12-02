@@ -240,6 +240,28 @@ struct FsaoConstants
 };
 
 // ---------------------------------------------------------------------------
+// CORTAO adapter (shaders/ao/cortao_cs.hlsl). CORTAO's own pass parameters live in shaders/cortao/ (HLSL structs) and
+// shaders/cortao/CORTAOParameters.h (C++), each in its own constant buffer, as upstream intends.
+// ---------------------------------------------------------------------------
+
+#define CORTAO_DEBUG_NONE            0
+#define CORTAO_DEBUG_RECONSTRUCTION  1  // |unproject_CORTAO - ReconstructViewPosition| / z, exact (unpacked) depth
+#define CORTAO_DEBUG_PROJECTION      2  // |project_CORTAO(p_Donut) - uv| in pixels
+#define CORTAO_DEBUG_PACKED_NORMAL   3  // angle between the decoded packed normal and the G-buffer view normal (deg)
+#define CORTAO_DEBUG_VIEW_NORMAL     4  // G-buffer normal in CORTAO view space, 0.5 * n + 0.5
+#define CORTAO_DEBUG_PACKED_DEPTH    5  // packed linear depth of mip 'debugMip', z / debugScale
+
+struct CortaoAdapterConstants
+{
+    PlanarViewConstants view;
+
+    uint    debugMode;          // CORTAO_DEBUG_*
+    uint    debugMip;
+    float   debugScale;
+    uint    mipCount;
+};
+
+// ---------------------------------------------------------------------------
 // GPU error metrics reduction (plan §7, shaders/metrics/ao_metrics_cs.hlsl)
 // ---------------------------------------------------------------------------
 

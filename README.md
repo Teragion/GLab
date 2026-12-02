@@ -1,7 +1,7 @@
 # AO Lab
 
 Real-time AO test bed built on [NVIDIA Donut](https://github.com/NVIDIA-RTX/Donut).
-Done so far: stage 0 (baseline), stage 0.5 (shader hot reload), stage 1 (AO framework + debug views), stage 2 (XeGTAO), stage 3 (environment + local lights), stage 4 (bent-normal lighting), stage 5 (RTAO Progressive/Matched reference + GPU error metrics/CSV + GPU timers), and FSAO (brought forward from stage 6).
+Done so far: stage 0 (baseline), stage 0.5 (shader hot reload), stage 1 (AO framework + debug views), stage 2 (XeGTAO), stage 3 (environment + local lights), stage 4 (bent-normal lighting), stage 5 (RTAO Progressive/Matched reference + GPU error metrics/CSV + GPU timers), FSAO (brought forward from stage 6), and CORTAO (first stage 6 technique).
 
 ## Build
 
@@ -37,7 +37,7 @@ GLab pins an official Donut commit in `external/donut`. Run the following steps 
 | Path | Contents |
 |---|---|
 | `src/AoLab.cpp` | App, derived from Donut-Samples `feature_demo/FeatureDemo.cpp` |
-| `src/ao/` | `IAoTechnique` interface, `None`, `Donut SSAO`, `XeGtaoTechnique`, `RtaoTechnique`, `FsaoTechnique`, shared `AoSpatiotemporalFilter`, `AoConvertPass` |
+| `src/ao/` | `IAoTechnique` interface, `None`, `Donut SSAO`, `XeGtaoTechnique`, `RtaoTechnique`, `FsaoTechnique`, `CortaoTechnique`, shared `AoSpatiotemporalFilter`, `AoConvertPass` |
 | `src/rt/RayTracingScene.*` | Per-mesh BLAS and scene TLAS for inline `RayQuery` |
 | `src/metrics/` | `AoMetricsPass` (GPU error reduction, ROI, CSV export) and `GpuTimer` (`nvrhi::ITimerQuery`) |
 | `src/debug/AoDebugPass.*` | Full-screen AO debug views (including reference diff views 5/6) and the A/B split compose pass |
@@ -50,6 +50,8 @@ GLab pins an official Donut commit in `external/donut`. Run the following steps 
 | `shaders/{ao,debug,lighting}/` | HLSL, compiled by ShaderMake to `bin/shaders/ao_lab/{dxil,spirv}` |
 | `shaders/ao/xegtao_cs.hlsl` | XeGTAO adapter: Donut bindings around `shaders/xegtao/XeGTAO.hlsli` |
 | `shaders/xegtao/` | Unmodified copies of Intel XeGTAO `XeGTAO.h` / `XeGTAO.hlsli` (MIT, commit a5b1686) + `LICENSE.txt` |
+| `shaders/ao/cortao_cs.hlsl` | CORTAO adapter: Donut bindings around `shaders/cortao/` (Shader Model 6.7) |
+| `shaders/cortao/`, `media/cortao/` | Carbon Engine CORTAO v1.0.0 (MIT, commit ac41967), modified for left-handed / row-vector view space and a world-space radius; bent normal LUTs (`tables/`) and occluder LUTs (`media/cortao/`) |
 
 All techniques write `AO_BentNormal` (RGBA16F, full res): `xyz` = world-space bent normal, `w` = cosine-weighted visibility.
 
@@ -68,6 +70,29 @@ file); there is no XeGTAO submodule.
 - **Ground-truth mode** sets RadiusMultiplier 1, FinalValuePower 1, FalloffRange 0.1, which removes XeGTAO's tuning for
   comparisons against RTAO. XeGTAO's built-in heuristics (small-radius fade, the 0.05 slope fudge) stay on.
 - **Temporal noise** off freezes the noise for deterministic A/B captures.
+
+## CORTAO
+
+`CortaoTechnique` runs the Carbon Engine CORTAO passes (packed depth + normal prepass with MIPs, main pass, optional
+CORTAO filter, optional shared spatiotemporal filter) and writes `AO_BentNormal` directly. The shaders need Shader
+Model 6.7 for integer-texture `SampleLevel` / `Gather` (`-m 6_7` on the CORTAO lines of `shaders.cfg`).
+
+- **Conventions:** the copy in `shaders/cortao/` is modified to Donut's left-handed, row-vector view space (+Z away from
+  the camera); `CORTAOParameters.h` takes Donut's row-major projection matrices directly. Besides the sign changes, both
+  orthonormal bases and the sphere-map normal encoding are singular at z = -1, which is where camera-facing directions sit in
+  a left-handed view space, so they were adjusted (details in the file headers). Reverse-Z infinite far maps to
+  `nearPlane = +INF`, `farPlane = zNear`. The **Convention checks** debug outputs compare CORTAO's unprojection and
+  projection with Donut's (relative position error < 1e-6, round trip < 0.01 px).
+- **Radius:** upstream uses a screen-space radius only (`maxScreenspaceRadiusHeightRatio`). With **World-space radius** on,
+  the radius is `min(shared world radius, screen-space cap)`; the cap stays because the main pass needs radius < depth.
+  The cap defaults to 0.2 x screen height and stays local on purpose: large-scale occlusion of indirect light is GI's job,
+  and a screen-space method has to stay stable when nearby geometry changes a lot between frames. The price is that the cap
+  also shrinks the radius close to the camera. **Reference cap (1.0)** (`refCap=1`) raises it so CORTAO reaches the world
+  radius at close range, for comparisons with RTAO and the analytic scene at the same radius.
+- **Lookup tables:** occluder LUTs (8/16/32 rays) and bent normal LUTs (8/16 rays) as upstream; **Lookup tables** off uses
+  the analytic ray tests, which is how the LUT path was checked.
+- Upstream's reference main pass `Deinterleave` omits the `& 0x5555` Morton step and only reaches 64 of the 256 pixels of a
+  16x16 group; the adapter fixes it.
 
 ## Bent-normal lighting (AO Lab panel, Lighting)
 
@@ -123,8 +148,8 @@ Save any file under `shaders/` and the app recompiles and reloads it, usually wi
 |---|---|
 | `-vk` / `-dx12` | Graphics API (default DX12) |
 | `-debug` | D3D12 debug layer / Vulkan validation + NVRHI validation |
-| `-techA <n>`, `-techB <n>` | Technique id: 0 None, 1 Donut SSAO, 2 XeGTAO, 8 RTAO (reference), 9 FSAO (others: later stages) |
-| `-optA key=value`, `-optB key=value` | Technique option. Donut SSAO: `amount`, `surfaceBias`, `powerExponent`, `backgroundViewDepth`, `directional` (0/1), `bentNormalK`. XeGTAO: `quality` (0-3), `denoisePasses` (0-3), `radiusMultiplier`, `falloffRange`, `sampleDistributionPower`, `thinOccluderCompensation`, `finalValuePower`, `depthMipSamplingOffset`, `depthMipSource` (0 XeGTAO, 1 farthest, 2 nearest), `sliceMode` (0 XeGTAO screen XY, 1 view-tangent uniform, 2 screen XY + Jacobian), `screenBounds` (0 clamp, 1 discard OOB), `powerAfterDenoise` (0/1), `fp32`, `temporalNoise`, `preset` (0 defaults, 1 ground truth), `debug` (1 reconstruction, 2 normals, 3 view normal, 4 depth MIP, 5 edges), `debugScale`, `debugMip`. RTAO: `mode` (0 progressive, 1 matched), `raysPerFrame`, `maxSamples`, `seed`, `normalBias`, `tMin`, `alphaTest` (0/1), `frozen`, plus denoiser keys (`spatialPasses`, `depthSigma`, `normalPower`, `temporal`, `temporalAlpha`, `temporalDepthThresh`, `temporalNormalThresh`, `clampHistory`). FSAO: `numPairs`, `numSteps`, `thickness`, `depthBias`, `normalBias`, `temporalNoise`, `stepJitter`, plus the same denoiser keys |
+| `-techA <n>`, `-techB <n>` | Technique id: 0 None, 1 Donut SSAO, 2 XeGTAO, 8 RTAO (reference), 9 FSAO, 10 CORTAO (others: later stages) |
+| `-optA key=value`, `-optB key=value` | Technique option. Donut SSAO: `amount`, `surfaceBias`, `powerExponent`, `backgroundViewDepth`, `directional` (0/1), `bentNormalK`. XeGTAO: `quality` (0-3), `denoisePasses` (0-3), `radiusMultiplier`, `falloffRange`, `sampleDistributionPower`, `thinOccluderCompensation`, `finalValuePower`, `depthMipSamplingOffset`, `depthMipSource` (0 XeGTAO, 1 farthest, 2 nearest), `sliceMode` (0 XeGTAO screen XY, 1 view-tangent uniform, 2 screen XY + Jacobian), `screenBounds` (0 clamp, 1 discard OOB), `powerAfterDenoise` (0/1), `fp32`, `temporalNoise`, `preset` (0 defaults, 1 ground truth), `debug` (1 reconstruction, 2 normals, 3 view normal, 4 depth MIP, 5 edges), `debugScale`, `debugMip`. RTAO: `mode` (0 progressive, 1 matched), `raysPerFrame`, `maxSamples`, `seed`, `normalBias`, `tMin`, `alphaTest` (0/1), `frozen`, plus denoiser keys (`spatialPasses`, `depthSigma`, `normalPower`, `temporal`, `temporalAlpha`, `temporalDepthThresh`, `temporalNormalThresh`, `clampHistory`). FSAO: `numPairs`, `numSteps`, `thickness`, `depthBias`, `normalBias`, `temporalNoise`, `stepJitter`, plus the same denoiser keys. CORTAO: `samples` (4/8/16/32), `rays` (8/16/32), `lut` (0/1), `worldRadius` (0/1), `screenRatio`, `refCap` (0/1: screen-space cap 1.0 for reference comparisons), `mipBias`, `maxSlope`, `backfaceThreshold`, `backfaceBoost`, `filter` (0 off, 1 small, 2 large), `filterDepth`, `filterNormal`, `temporalNoise`, `debug` (1 reconstruction, 2 projection, 3 packed normal, 4 view normal, 5 packed depth MIP), `debugScale`, `debugMip`, plus the same denoiser keys |
 | `-split` | A/B split screen |
 | `-view <n>` | Debug view: 0 lit, 1 visibility, 2 bent normal, 3 bent-vs-N angle, 4 visible cone half-angle, 5 visibility - reference, 6 bent normal error vs reference, 7 G-buffer normal, 8 technique debug output, 9 lighting: specular occlusion, 10 lighting: diffuse visibility, 11 lighting: direct light kept |
 | `-radius <m>` | Shared world-space AO radius |
@@ -164,6 +189,7 @@ GLab's own code is licensed under the [GNU General Public License v3.0](LICENSE)
 Third-party code and assets keep their original licenses and headers:
 - Donut / Donut-Samples: MIT (code copied from Donut keeps its original header).
 - XeGTAO (`shaders/xegtao/`): MIT (Intel).
+- CORTAO (`shaders/cortao/`, `media/cortao/`): MIT (Fenris Creations); GLab's changes are marked `// GLab:` in the files.
 - Fonts (`media/fonts/`): Apache-2.0.
 - Note: NVIDIA RTXPT code (if used in later stages) is under the NVIDIA RTX SDKs License, which is incompatible with GPLv3.
 
