@@ -45,6 +45,7 @@ GLab pins an official Donut commit in `external/donut`. Run the following steps 
 | `src/hotreload/ShaderHotReload.*` | Shader file watcher + runtime ShaderMake + staging install |
 | `src/env/EnvironmentProbe.*`, `shaders/env/` | Environment IBL probe (procedural sky or latlong HDR) and HDR background |
 | `media/env/`, `tools/make_test_env.py`, `tools/fetch_env_maps.py` | Environment maps: a generated synthetic test environment, plus two Poly Haven CC0 HDRIs fetched by the script (not in git, see `media/env/README.md`) |
+| `tools/make_ao_test_scene.py`, `tools/make_ao_analytic_scene.py`, `tools/ao_analytic.py`, `tools/check_ao_analytic.py` | Synthetic test scenes (generated into git-ignored `media/ao_test_*/`) and the analytic visibility checker |
 | `cmake/compileshaders.cmake` | Copy of Donut's helper; also exports the ShaderMake command for hot reload |
 | `shaders/ao_lab_cb.h` | Constant buffers shared by C++ and HLSL |
 | `shaders/{ao,debug,lighting}/` | HLSL, compiled by ShaderMake to `bin/shaders/ao_lab/{dxil,spirv}` |
@@ -125,6 +126,29 @@ Every switch is independent; the defaults reproduce Donut's original deferred li
   lights at the camera, remove. The sun keeps Donut's CSM shadows; point and spot lights are unshadowed.
 - `aolab_test_env.hdr` (512x256) comes from `python tools/make_test_env.py`: sky gradient, warm window (+X), blue panel (-X)
   and green strip (+Z), scaled to the level of the procedural sky.
+
+## Analytic test scene
+
+`python tools/make_ao_analytic_scene.py` writes `media/ao_test_analytic/ao_test_analytic.gltf` (git-ignored): eight tiles
+whose cosine-weighted visibility is known in closed form for a hard radius of 0.5 m (`tools/ao_analytic.py`): spherical
+bowls with V = 0.75 / 0.5 / 0.25 on their whole inner surface, a sphere on the floor, a zero-thickness floating disk and
+60 / 90 / 120 degree V grooves. Camera presets 2-9 frame one tile each (preset 1 is an overview).
+
+Capture view 1 with the test's camera and compare it with the analytic values:
+
+```powershell
+bin\ao_lab.exe media\ao_test_analytic\ao_test_analytic.gltf -noTaa -radius 0.5 -view 1 -camPreset 3 -techA 10 -screenshot bowl90.bmp
+```
+
+```powershell
+python tools\check_ao_analytic.py bowl90 bowl90.bmp --label cortao --csv analytic.csv
+```
+
+The checker casts every pixel's primary ray through the analytic geometry, skips silhouettes and surfaces without an
+analytic value, and prints bias / MAE / RMSE plus a profile over the distance to the contact point or crease. Converged
+Progressive RTAO (1024 spp) matches the analytic values within 0.006 on every tile.
+
+Third-party scenes other than Sponza (Bistro, San Miguel) go into git-ignored folders under `media/`.
 
 ## Shader hot reload
 
