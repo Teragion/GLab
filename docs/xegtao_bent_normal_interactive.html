@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>XeGTAO bent normal：切片测度与切片数（交互图）</title>
+<title>XeGTAO bent normal 交互图</title>
 <style>
   :root {
     --bg: #faf9f5; --fg: #1f1e1d; --fg2: #5f5e5a; --line: #888780; --card: #f0eee6; --accent: #378ADD;
@@ -30,12 +30,14 @@
   .stat div:last-child { font-size: 22px; font-weight: 500; }
   button { font: inherit; font-size: 14px; color: var(--fg); background: transparent; border: 0.5px solid var(--line); border-radius: 8px; padding: 4px 12px; cursor: pointer; }
   input[type=range] { width: 100%; }
+  button.on { border: 1.5px solid var(--accent); color: var(--accent); }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
 </style>
 </head>
 <body>
 <main>
 <h1>XeGTAO bent normal 交互图</h1>
-<p>配合 <a href="xegtao_bent_normal_notes.md">xegtao_bent_normal_notes.md</a> 阅读。两张图都是纯解析计算，没有采样噪声。</p>
+<p>配合 <a href="xegtao_bent_normal_notes.md">xegtao_bent_normal_notes.md</a> 阅读。所有图都是纯解析计算，没有采样噪声。</p>
 
 <!-- ===================================================================== -->
 <h2>图 1：切片是绕 V 的橘子瓣，单切片 bent 不指向 n<sub>p</sub></h2>
@@ -93,6 +95,54 @@
 <div class="stats">
   <div class="stat"><div>uniform bent 误差</div><div id="w2eu"></div></div>
   <div class="stat"><div>cosine bent 误差</div><div id="w2ec"></div></div>
+</div>
+
+<!-- ===================================================================== -->
+<h2>图 3：积分区域没歪，歪的是"刀"</h2>
+<p>积分区域始终是以 N 为中心、底面等于表面切平面的标准半球。屏幕空间 horizon 方法只能用包含视线 V 的平面去切它（只有这样的平面投影到屏幕上才是一条过像素的直线），所以刀口全部汇聚到偏心的 V 点。uniform 测度下，φ 跨度相同的每一块立体角严格相等，这是 visibility 没有噪声的原因；但各块的形状和质心不同，而 bent normal 求的正是质心。α=0 时刀口都是过中心的直线，各块完全相同。</p>
+<div class="ctrl">
+  <label for="w3a">N 与 V 的夹角 α</label><input type="range" id="w3a" min="0" max="80" step="1" value="50"><b id="w3aOut"></b>
+</div>
+<svg width="100%" viewBox="0 0 680 400" role="img" aria-label="Hemisphere around N cut by planes through V">
+  <text class="h" x="165" y="30" text-anchor="middle">侧视：积分区域</text>
+  <text class="h" x="510" y="30" text-anchor="middle">俯视（沿 N 往下看）：怎么切</text>
+  <g id="w3g"></g>
+</svg>
+<div class="legend">
+  <span><span class="sw" style="border-color:var(--line)"></span>切平面 = 半球底面（始终是平的）</span>
+  <span><span class="sw" style="border-color:var(--uni)"></span>切片的刀口（全部经过 V）</span>
+  <span><span class="sw" style="border-color:var(--cos);border-top-width:6px;width:6px;border-radius:50%"></span>每一块的质心方向</span>
+</div>
+
+<!-- ===================================================================== -->
+<h2>图 4：XEGTAO_SLICE_VIEW_TANGENT 的作用</h2>
+<p>像素偏离光轴（β≠0）时，原版 XeGTAO 在屏幕上均匀取步进方向，投影到垂直 V 的平面后方位角就不均匀了：刀口挤在一起，各块大小不等，于是即使切片无限多也有系统偏差。view-tangent 先在垂直 V 的平面里均匀取方位角，再用透视投影的导数求出屏幕上的步进方向，代价是屏幕上的方向和长度变得不均匀。β=0 时两种模式完全相同。下方读数是无限多切片时的极限值（无遮挡平面），只反映系统偏差，不含噪声。</p>
+<div class="btns">
+  <button id="w4xy" class="on">XeGTAO 屏幕 XY</button>
+  <button id="w4vt">View-tangent</button>
+</div>
+<div class="ctrl">
+  <label for="w4b">像素偏离光轴 β</label><input type="range" id="w4b" min="0" max="60" step="1" value="45"><b id="w4bOut"></b>
+  <label for="w4a">N 与 V 夹角 α</label><input type="range" id="w4a" min="0" max="80" step="1" value="60"><b id="w4aOut"></b>
+  <label for="w4g">法线倾斜方位 γ</label><input type="range" id="w4g" min="0" max="180" step="1" value="0"><b id="w4gOut"></b>
+  <label for="w4n">切片数</label><input type="range" id="w4n" min="4" max="16" step="1" value="8"><b id="w4nOut"></b>
+</div>
+<svg width="100%" viewBox="0 0 680 440" role="img" aria-label="Slice distribution comparison">
+  <text class="h" x="135" y="28" text-anchor="middle">屏幕上的步进方向</text>
+  <text class="h" x="135" y="222" text-anchor="middle">垂直 V 平面内的方位角</text>
+  <text class="h" x="475" y="28" text-anchor="middle">俯视 N 半球：刀口与每块质心</text>
+  <g id="w4g2"></g>
+</svg>
+<div class="legend">
+  <span><span class="sw" style="border-color:var(--uni)"></span>切片（刀口）</span>
+  <span><span class="sw" style="border-color:var(--cos);border-top-width:6px;width:6px;border-radius:50%"></span>每块质心</span>
+  <span><span class="sw" style="border-color:var(--accent);border-top-width:6px;width:6px;border-radius:50%"></span>像素 / N</span>
+  <span><span class="sw" style="border-top-style:dashed;border-color:var(--line)"></span>原版屏幕半径 R/z（屏幕面板两种模式同一比例）</span>
+</div>
+<div class="stats">
+  <div class="stat"><div>uniform bent 偏差</div><div id="w4r1"></div></div>
+  <div class="stat"><div>cosine bent 偏差</div><div id="w4r2"></div></div>
+  <div class="stat"><div>cosine visibility（应为 1）</div><div id="w4r3"></div></div>
 </div>
 </main>
 
@@ -198,6 +248,146 @@ function cosT(h0, h1, n) {
     });
   }
   ['w2a', 'w2o', 'w2n'].forEach(id => el(id).addEventListener('input', draw));
+  draw();
+})();
+
+// ---------------- 向量工具（图 3、图 4） ----------------
+const vadd = (a, b) => a.map((x, i) => x + b[i]), vmul = (a, s) => a.map(x => x * s);
+const vdot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const vcross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const vnz = a => vmul(a, 1 / Math.hypot(...a));
+const PI = Math.PI;
+
+// 俯视图：沿 N 往下看，把 V 放在 +T1 方向。画出包含 V 的切平面与 N 半球的交线，以及每一块的 uniform 质心。
+function drawTopDown(cx, cy, R, V, N, fallbackAxis, cutOs, midOs) {
+  let T1 = vadd(V, vmul(N, -vdot(V, N)));
+  if (Math.hypot(...T1) < 1e-4) T1 = vadd(fallbackAxis, vmul(N, -vdot(fallbackAxis, N)));
+  T1 = vnz(T1);
+  const T2 = vcross(N, T1);
+  const P = w => [(cx + R * vdot(w, T1)).toFixed(1), (cy - R * vdot(w, T2)).toFixed(1)];
+  let g = `<circle cx="${cx}" cy="${cy}" r="${R}" fill="var(--cos)" fill-opacity="0.08" stroke="var(--line)" stroke-width="2"/>`;
+  for (const o of cutOs) {
+    let seg = [], segs = [];
+    for (let i = 0; i <= 360; i++) {
+      const t = -PI + i / 180 * PI, w = vadd(vmul(V, C(t)), vmul(o, S(t)));
+      if (vdot(w, N) >= 0) seg.push(P(w).join(',')); else if (seg.length) { segs.push(seg); seg = []; }
+    }
+    if (seg.length) segs.push(seg);
+    for (const s of segs) g += `<polyline fill="none" stroke="var(--uni)" stroke-width="1" points="${s.join(' ')}"/>`;
+  }
+  for (const m of midOs) {
+    for (const s of [1, -1]) {
+      const o = vmul(m, s), n = Math.atan2(vdot(o, N), vdot(V, N)), h = n + PI / 2;
+      const q = P(vnz(vadd(vmul(o, h / 2 - S(2 * h) / 4), vmul(V, S(h) ** 2 / 2))));
+      g += `<circle cx="${q[0]}" cy="${q[1]}" r="3.5" fill="var(--cos)"/>`;
+    }
+  }
+  g += `<circle cx="${cx}" cy="${cy}" r="3" fill="var(--accent)"/><text x="${cx - 8}" y="${cy + 16}" text-anchor="end">N</text>`;
+  const vq = P(V);
+  g += `<circle cx="${vq[0]}" cy="${vq[1]}" r="4" fill="none" stroke="var(--uni)" stroke-width="1.5"/><text x="${vq[0]}" y="${+vq[1] - 10}" text-anchor="middle">V</text>`;
+  return g;
+}
+
+// ---------------- 图 3 ----------------
+(() => {
+  const el = id => document.getElementById(id);
+  function draw() {
+    const a = +el('w3a').value * D;
+    el('w3aOut').textContent = el('w3a').value + '°';
+    let g = '';
+    const sx = 165, sy = 290, sr = 120;
+    g += `<path d="M${sx - sr} ${sy} A${sr} ${sr} 0 0 1 ${sx + sr} ${sy}" fill="var(--cos)" fill-opacity="0.12" stroke="var(--line)" stroke-width="0.8"/>`;
+    g += `<line x1="${sx - sr - 15}" y1="${sy}" x2="${sx + sr + 15}" y2="${sy}" stroke="var(--line)" stroke-width="2"/>`;
+    g += `<line x1="${sx}" y1="${sy}" x2="${sx}" y2="${sy - sr - 28}" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arr)"/>`;
+    g += `<text x="${sx + 6}" y="${sy - sr - 30}">N</text>`;
+    const vx = sx + (sr + 28) * S(a), vy = sy - (sr + 28) * C(a);
+    g += `<line x1="${sx}" y1="${sy}" x2="${vx}" y2="${vy}" stroke="var(--uni)" stroke-width="1.5" marker-end="url(#arr)"/>`;
+    g += `<text x="${vx + 6}" y="${vy}">V</text>`;
+    g += `<text x="${sx}" y="${sy + 24}" text-anchor="middle">表面（切平面）</text>`;
+    // N = +z；V 朝 +x 倾斜 α；e1, e2 垂直于 V
+    const N = [0, 0, 1], V = [S(a), 0, C(a)], e1 = [C(a), 0, -S(a)], e2 = [0, 1, 0];
+    const NS = 8, o = p => vadd(vmul(e1, C(p)), vmul(e2, S(p)));
+    const cuts = [...Array(NS)].map((_, k) => o(k / NS * PI));
+    const mids = [...Array(NS)].map((_, k) => o((k + 0.5) / NS * PI));
+    g += drawTopDown(510, 215, 140, V, N, e1, cuts, mids);
+    el('w3g').innerHTML = g;
+  }
+  el('w3a').addEventListener('input', draw);
+  draw();
+})();
+
+// ---------------- 图 4 ----------------
+(() => {
+  const el = id => document.getElementById(id);
+  let mode = 'xy';
+  // 视空间：+z 远离相机。像素在屏幕 x 方向偏离光轴 β。
+  // 返回切片方向 o（垂直于 V）以及它在屏幕上的步进方向 sd。
+  function slice(p, V, e1, e2, tanB) {
+    if (mode === 'vt') {
+      const o = vadd(vmul(e1, C(p)), vmul(e2, S(p)));
+      return { o, sd: [o[0] - tanB * o[2], o[1]] };   // dImg ∝ t.xy − x·t.z（见笔记 §7）
+    }
+    const d = [C(p), S(p), 0], r = vadd(d, vmul(V, -vdot(d, V)));
+    return { o: vnz(r), sd: [C(p), S(p)] };
+  }
+  function draw() {
+    const b = +el('w4b').value * D, a = +el('w4a').value * D, ga = +el('w4g').value * D, NS = +el('w4n').value;
+    el('w4bOut').textContent = el('w4b').value + '°';
+    el('w4aOut').textContent = el('w4a').value + '°';
+    el('w4gOut').textContent = el('w4g').value + '°';
+    el('w4nOut').textContent = NS;
+    el('w4xy').classList.toggle('on', mode === 'xy');
+    el('w4vt').classList.toggle('on', mode === 'vt');
+    const V = [-S(b), 0, -C(b)], e1 = vnz(vadd([1, 0, 0], vmul(V, -V[0]))), e2 = vcross(e1, V);
+    const N = vadd(vmul(V, C(a)), vmul(vadd(vmul(e1, C(ga)), vmul(e2, S(ga))), S(a)));
+    const tanB = Math.tan(b);
+    const cuts = [...Array(NS)].map((_, k) => slice(k / NS * PI, V, e1, e2, tanB));
+    const mids = [...Array(NS)].map((_, k) => slice((k + 0.5) / NS * PI, V, e1, e2, tanB));
+    let g = '';
+    // 屏幕
+    const sx = 135, sy = 120, sc = 36, L0 = 24;   // sc: 成像平面 1 单位的像素数；L0: 原版半径 R/z 对应的像素数（两种模式共用）
+    g += `<rect x="22" y="48" width="226" height="144" rx="4" fill="none" stroke="var(--line)" stroke-width="0.8"/>`;
+    g += `<line x1="${sx - 5}" y1="${sy}" x2="${sx + 5}" y2="${sy}" stroke="var(--line)" stroke-width="0.8"/><line x1="${sx}" y1="${sy - 5}" x2="${sx}" y2="${sy + 5}" stroke="var(--line)" stroke-width="0.8"/>`;
+    g += `<text x="${sx}" y="${sy + 44}" text-anchor="middle">光轴</text>`;
+    const px = sx + sc * tanB;
+    // 统一比例：sd 的单位就是原版的 R/z，所以 view-tangent 的径向会比虚线圆长 1/cosβ
+    g += `<circle cx="${px}" cy="${sy}" r="${L0}" fill="none" stroke="var(--line)" stroke-width="0.8" stroke-dasharray="3 3"/>`;
+    for (const c of cuts) {
+      const l = L0 * Math.hypot(...c.sd), u = vnz([c.sd[0], c.sd[1], 0]);
+      g += `<line x1="${(px - l * u[0]).toFixed(1)}" y1="${(sy + l * u[1]).toFixed(1)}" x2="${(px + l * u[0]).toFixed(1)}" y2="${(sy - l * u[1]).toFixed(1)}" stroke="var(--uni)" stroke-width="1"/>`;
+    }
+    g += `<circle cx="${px}" cy="${sy}" r="3.5" fill="var(--accent)"/>`;
+    // 垂直 V 平面内的方位角
+    const tx = 135, ty = 320, tr = 72;
+    g += `<circle cx="${tx}" cy="${ty}" r="${tr}" fill="none" stroke="var(--line)" stroke-width="0.8"/>`;
+    for (const c of cuts) for (const s of [1, -1]) {
+      const o = vmul(c.o, s), ps = Math.atan2(vdot(o, e2), vdot(o, e1));
+      g += `<line x1="${(tx + (tr - 8) * C(ps)).toFixed(1)}" y1="${(ty - (tr - 8) * S(ps)).toFixed(1)}" x2="${(tx + (tr + 8) * C(ps)).toFixed(1)}" y2="${(ty - (tr + 8) * S(ps)).toFixed(1)}" stroke="var(--uni)" stroke-width="2"/>`;
+    }
+    g += `<circle cx="${tx}" cy="${ty}" r="3" fill="var(--uni)"/><text x="${tx + 8}" y="${ty + 16}">V</text>`;
+    // 俯视 N 半球
+    g += drawTopDown(475, 240, 165, V, N, e1, cuts.map(c => c.o), mids.map(m => m.o));
+    el('w4g2').innerHTML = g;
+    // 无限切片极限（数值积分），无遮挡平面
+    let Bu = [0, 0, 0], Bc = [0, 0, 0], vis = 0;
+    const M = 720;
+    for (let k = 0; k < M; k++) {
+      const o = slice((k + 0.5) / M * PI, V, e1, e2, tanB).o;
+      const ax = vnz(vcross(o, V)), np = vadd(N, vmul(ax, -vdot(ax, N))), L = Math.hypot(...np);
+      const n = Math.atan2(vdot(o, N), vdot(V, N)), h0 = n - PI / 2, h1 = n + PI / 2;
+      const u = uniT(h0, h1), c = cosT(h0, h1, n);
+      Bu = vadd(Bu, vadd(vmul(o, u[0]), vmul(V, u[1])));
+      Bc = vadd(Bc, vmul(vadd(vmul(o, c[0]), vmul(V, c[1])), L));
+      vis += L * (C(n) + n * S(n));   // 无遮挡时 GTAO 单切片 cosine visibility
+    }
+    const ang = B => (Math.acos(Math.min(1, vdot(vnz(B), N))) / D).toFixed(2) + '°';
+    el('w4r1').textContent = ang(Bu);
+    el('w4r2').textContent = ang(Bc);
+    el('w4r3').textContent = (vis / M).toFixed(3);
+  }
+  ['w4b', 'w4a', 'w4g', 'w4n'].forEach(id => el(id).addEventListener('input', draw));
+  el('w4xy').addEventListener('click', () => { mode = 'xy'; draw(); });
+  el('w4vt').addEventListener('click', () => { mode = 'vt'; draw(); });
   draw();
 })();
 </script>
