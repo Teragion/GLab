@@ -4,6 +4,7 @@
 #pragma pack_matrix(row_major)
 
 #include <donut/shaders/binding_helpers.hlsli>
+#include <donut/shaders/gbuffer.hlsli>
 #include "ao_lab_cb.h"
 
 cbuffer c_Convert : register(b0)
@@ -43,6 +44,16 @@ void main(uint2 globalId : SV_DispatchThreadID)
 
     float visibility = 1;
     float3 B = N;
+
+#if MODE == AO_CONVERT_NONE
+    // G-buffer data for offline analysis of raw AO dumps (batch "dumpFrames"): not a visibility.
+    if (g_Const.packMode != AO_CONVERT_PACK_NONE)
+    {
+        float3 viewPos = ReconstructViewPosition(g_Const.view, float2(pixel) + 0.5, depth);
+        float3 viewN = normalize(mul(float4(N, 0), g_Const.view.matWorldToView).xyz);
+        visibility = (g_Const.packMode == AO_CONVERT_PACK_VIEW_Z) ? viewPos.z : dot(viewN, -normalize(viewPos));
+    }
+#endif
 
 #if MODE == AO_CONVERT_DONUT_SCALAR
     visibility = t_SourceAo[pixel];

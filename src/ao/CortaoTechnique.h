@@ -62,6 +62,7 @@ namespace ao_lab
             float filterDepthSensitivity = 512.f;
             float filterNormalSensitivity = 16.f;
             bool  temporalNoise = true;         // off: constant random seed (reproducible A/B captures)
+            int   bentNormalMode = 0;           // CORTAO_BENT_NORMAL_*: 0 original (cosine), 1 uniform, 2 cosine centered
             AoSpatiotemporalFilter::Settings denoise;
         };
 
@@ -74,7 +75,8 @@ namespace ao_lab
 
         // Keys: samples (4/8/16/32), rays (8/16/32), lut (0/1), worldRadius (0/1), screenRatio, refCap (0/1), mipBias, maxSlope,
         // backfaceThreshold, backfaceBoost, filter (0 off, 1 small, 2 large), filterDepth, filterNormal,
-        // temporalNoise (0/1), debug (DebugOutput), debugScale, debugMip,
+        // temporalNoise (0/1), bentWeight (0 original cosine, 1 uniform, 2 cosine centered),
+        // debug (DebugOutput), debugScale, debugMip,
         // plus AoSpatiotemporalFilter keys (spatialPasses, temporal, ...).
         bool SetOption(const char* key, float value) override;
         void GetOptions(AoOptionList& out, bool defaults = false) const override;
@@ -125,10 +127,12 @@ namespace ao_lab
         nvrhi::TextureHandle m_DebugTexture;
         uint32_t m_MipCount = 0;
 
-        // LUTs: [ray count index]. The bent normal LUT exists for 8 and 16 rays only.
+        // LUTs: [ray count index]. The bent normal LUT exists for 8 and 16 rays only: [bent normal mode][ray count index],
+        // mode 0 is the upstream table, the others are generated at start-up (GenerateBentNormalLut).
+        static constexpr int c_BentNormalModes = 3;
         std::vector<uint8_t> m_OccluderLutData[3];
         nvrhi::TextureHandle m_OccluderLut[3];
-        nvrhi::BufferHandle m_BentNormalLut[2];
+        nvrhi::BufferHandle m_BentNormalLut[c_BentNormalModes][2];
         bool m_LutsUploaded = false;
 
         DebugOutput m_Debug = DebugOutput::None;

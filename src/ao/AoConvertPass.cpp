@@ -75,6 +75,7 @@ namespace ao_lab
         inputs.view->FillPlanarViewConstants(constants.view);
         constants.powerExponent = params.powerExponent;
         constants.bentNormalStrength = params.bentNormalStrength;
+        constants.packMode = uint32_t(params.packMode);
         commandList->writeBuffer(m_ConstantBuffer, &constants, sizeof(constants));
 
         nvrhi::ComputeState state;

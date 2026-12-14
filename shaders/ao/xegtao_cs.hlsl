@@ -364,15 +364,26 @@ void AoLab_XeGTAO_MainPass(const uint2 pixCoord, lpfloat sliceCount, lpfloat ste
         lpfloat t0 = (6 * sin(h0 - n) - sin(3 * h0 - n) + 6 * sin(h1 - n) - sin(3 * h1 - n) + 16 * sin(n) - 3 * (sin(h0 + n) + sin(h1 + n))) / 12;
         lpfloat t1 = (-cos(3 * h0 - n) - cos(3 * h1 - n) + 8 * cos(n) - 3 * (cos(h0 + n) + cos(h1 + n))) / 12;
 
+        // Cosine weighting has n.w = |n_p| cos(theta - n) in the integrand, hence the factor; uniform weighting has not
+        // (docs/xegtao_bent_normal_notes.md, sections 3.2 and 3.3).
+        lpfloat bentSliceScale = projectedNormalVecLength;
+        if (g_Adapter.bentNormalWeight == XEGTAO_BENT_UNIFORM)
+        {
+            // Integral of (sin, cos)(theta) |sin(theta)| over [h0, h1], h0 <= 0 <= h1.
+            t0 = (h0 + h1) * (lpfloat)0.5 - (sin(2 * h0) + sin(2 * h1)) * (lpfloat)0.25;
+            t1 = (sin(h0) * sin(h0) + sin(h1) * sin(h1)) * (lpfloat)0.5;
+            bentSliceScale = 1;
+        }
+
         lpfloat3 localBentNormal;
         if (g_Adapter.sliceMode == XEGTAO_SLICE_SCREEN_XY)
         {
             localBentNormal = lpfloat3(cosPhi * t0, sinPhi * t0, -t1);
-            localBentNormal = (lpfloat3)mul(rotToView, localBentNormal) * projectedNormalVecLength;
+            localBentNormal = (lpfloat3)mul(rotToView, localBentNormal) * bentSliceScale;
         }
         else
         {
-            localBentNormal = (orthoDirectionVec * t0 + viewVec * t1) * (projectedNormalVecLength * sliceWeight);
+            localBentNormal = (orthoDirectionVec * t0 + viewVec * t1) * (bentSliceScale * sliceWeight);
         }
         bentNormal += localBentNormal;
     }
@@ -392,6 +403,10 @@ void MainPass(uint2 pixCoord, lpfloat sliceCount, lpfloat stepsPerSlice)
 {
     if (any(pixCoord >= uint2(g_GTAOConsts.ViewportSize)))
         return;
+
+    // The slice loop is not unrolled, so the slice count can be a runtime value; the step loop is.
+    if (g_Adapter.sliceCountOverride > 0)
+        sliceCount = (lpfloat)g_Adapter.sliceCountOverride;
 
     AoLab_XeGTAO_MainPass(pixCoord, sliceCount, stepsPerSlice,
         SpatioTemporalNoise(pixCoord, g_GTAOConsts.NoiseIndex), LoadViewspaceNormal(pixCoord), g_GTAOConsts);

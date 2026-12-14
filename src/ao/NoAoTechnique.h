@@ -19,7 +19,24 @@ namespace ao_lab
             if (!m_Convert)
                 m_Convert = std::make_unique<AoConvertPass>(m_Context);
 
-            m_Convert->Render(commandList, AoConvertPass::Mode::None, inputs, nullptr, outAoBentNormal);
+            AoConvertPass::Parameters params;
+            params.packMode = m_PackMode;
+            m_Convert->Render(commandList, AoConvertPass::Mode::None, inputs, nullptr, outAoBentNormal, params);
+        }
+
+        // Key: pack (0: w = 1; 1: w = linear view depth; 2: w = N.V). 1 and 2 put G-buffer data into the visibility
+        // channel for offline analysis of raw AO dumps (batch "dumpFrames"); the image is then not a visibility.
+        bool SetOption(const char* key, float value) override
+        {
+            if (std::string(key) != "pack")
+                return false;
+            m_PackMode = value < 0.5f ? 0 : (value < 1.5f ? 1 : 2);
+            return true;
+        }
+
+        void GetOptions(AoOptionList& out, bool defaults = false) const override
+        {
+            out.emplace_back("pack", defaults ? 0.f : float(m_PackMode));
         }
 
         void DrawUI() override;
@@ -38,5 +55,6 @@ namespace ao_lab
     private:
         AoContext m_Context;
         std::unique_ptr<AoConvertPass> m_Convert;
+        int m_PackMode = 0;
     };
 }

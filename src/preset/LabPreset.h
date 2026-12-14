@@ -141,6 +141,7 @@ namespace ao_lab
         std::vector<AoDebugView> outputs;       // images per run, in this order
         int warmupFrames = 60;                  // frames after a preset is applied (or its scene loaded) before capture
         bool metrics = true;                    // append error metrics to <outputDir>/metrics.csv when a reference is on
+        int dumpFrames = 0;                     // raw AO_BentNormal dumps (<prefix>_f000.aobn, ...) of this many consecutive frames
         std::vector<BatchRun> runs;
     };
 

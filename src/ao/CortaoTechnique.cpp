@@ -10,6 +10,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -105,6 +106,47 @@ namespace ao_lab
         return ok;
     }
 
+    // Bent normal table for CORTAO_BENT_NORMAL_UNIFORM / _COSINE_CENTERED: entry = int8 (x, y) of the tangent-space
+    // bent normal for a ray mask, in the layout of the upstream tables. Mirrors the analytic path of
+    // CortaoResolveBentNormal (CORTAOMainPass.h); with mode 0 and no centering it reproduces the upstream tables
+    // exactly (checked for 8 and 16 rays), so the ray order and bit layout are the same.
+    static std::vector<int8_t> GenerateBentNormalLut(int rayCount, int mode)
+    {
+        const double goldenAngle = 2.3999632297286533222315555066336;
+        std::vector<double> rx(rayCount), ry(rayCount), rz(rayCount);
+        double hemisphereZ = 0.0;
+        for (int i = 0; i < rayCount; i++)
+        {
+            const double radius = std::sqrt((i + 0.5) / rayCount);
+            const double weight = mode == 1
+                ? (std::sqrt(1.0 - double(i) / rayCount) - std::sqrt(1.0 - double(i + 1) / rayCount)) * rayCount
+                : 1.0;
+            rx[i] = std::cos(i * goldenAngle) * radius * weight;
+            ry[i] = std::sin(i * goldenAngle) * radius * weight;
+            rz[i] = std::sqrt(1.0 - radius * radius) * weight;
+            hemisphereZ += rz[i];
+        }
+
+        const uint32_t entries = 1u << rayCount;
+        std::vector<int8_t> table(size_t(entries) * 2);
+        for (uint32_t bits = 0; bits < entries; bits++)
+        {
+            double x = 0.0, y = 0.0, z = hemisphereZ;
+            for (int i = 0; i < rayCount; i++)
+                if (bits & (1u << i))
+                {
+                    x -= rx[i];
+                    y -= ry[i];
+                    z -= rz[i];
+                }
+            const double length = std::sqrt(x * x + y * y + z * z);
+            const bool allBlocked = bits == entries - 1;   // only the spiral's residual is left: return the normal
+            table[size_t(bits) * 2 + 0] = int8_t(allBlocked || length < 1e-9 ? 0 : std::lround(x / length * 127.0));
+            table[size_t(bits) * 2 + 1] = int8_t(allBlocked || length < 1e-9 ? 0 : std::lround(y / length * 127.0));
+        }
+        return table;
+    }
+
     void CortaoTechnique::UploadLookupTables(nvrhi::ICommandList* commandList)
     {
         nvrhi::IDevice* device = m_Context.device;
@@ -134,17 +176,28 @@ namespace ao_lab
         const size_t bentNormalSize[2] = { sizeof(CORTAO::g_bentNormalLookupTable8Rays), sizeof(CORTAO::g_bentNormalLookupTable16Rays) };
         static_assert(sizeof(CORTAO::g_bentNormalLookupTable8Rays) == 2 << 8, "8 rays: 256 entries of int8 (x, y)");
         static_assert(sizeof(CORTAO::g_bentNormalLookupTable16Rays) == 2 << 16, "16 rays: 65536 entries of int8 (x, y)");
-        for (int i = 0; i < 2; i++)
-        {
-            nvrhi::BufferDesc desc;
-            desc.byteSize = bentNormalSize[i];
-            desc.canHaveRawViews = true;
-            desc.initialState = nvrhi::ResourceStates::ShaderResource;
-            desc.keepInitialState = true;
-            desc.debugName = std::string("CORTAO/BentNormalLUT") + std::to_string(CortaoTechnique::c_RayCounts[i]);
-            m_BentNormalLut[i] = device->createBuffer(desc);
-            commandList->writeBuffer(m_BentNormalLut[i], bentNormalData[i], bentNormalSize[i]);
-        }
+        for (int mode = 0; mode < c_BentNormalModes; mode++)
+            for (int i = 0; i < 2; i++)
+            {
+                nvrhi::BufferDesc desc;
+                desc.byteSize = bentNormalSize[i];
+                desc.canHaveRawViews = true;
+                desc.initialState = nvrhi::ResourceStates::ShaderResource;
+                desc.keepInitialState = true;
+                desc.debugName = std::string("CORTAO/BentNormalLUT") + std::to_string(CortaoTechnique::c_RayCounts[i])
+                    + "Mode" + std::to_string(mode);
+                m_BentNormalLut[mode][i] = device->createBuffer(desc);
+                if (mode == 0)
+                {
+                    commandList->writeBuffer(m_BentNormalLut[mode][i], bentNormalData[i], bentNormalSize[i]);
+                }
+                else
+                {
+                    const std::vector<int8_t> table = GenerateBentNormalLut(c_RayCounts[i], mode);
+                    assert(table.size() == bentNormalSize[i]);
+                    commandList->writeBuffer(m_BentNormalLut[mode][i], table.data(), table.size());
+                }
+            }
 
         m_LutsUploaded = true;
         m_BindingSets.Clear();
@@ -376,6 +429,8 @@ namespace ao_lab
         CORTAO::PopulatePrepassParameters(config, &prepassParams);
         CORTAO::PopulateMainPassParameters(config, &mainParams);
         CORTAO::PopulateFilterPassParameters(config, &filterParams);
+        const int bentNormalMode = std::clamp(m_Settings.bentNormalMode, 0, c_BentNormalModes - 1);
+        mainParams.bentNormalMode = uint32_t(bentNormalMode);
         commandList->writeBuffer(m_PrepassConstants, &prepassParams, sizeof(prepassParams));
         commandList->writeBuffer(m_MainConstants, &mainParams, sizeof(mainParams));
         commandList->writeBuffer(m_FilterConstants, &filterParams, sizeof(filterParams));
@@ -435,7 +490,7 @@ namespace ao_lab
                 nvrhi::BindingSetItem::Texture_SRV(1, inputs.gbufferNormals),
                 nvrhi::BindingSetItem::Texture_SRV(2, m_PackedData),
                 nvrhi::BindingSetItem::Texture_SRV(3, m_OccluderLut[r]),
-                nvrhi::BindingSetItem::RawBuffer_SRV(4, m_BentNormalLut[std::min(r, 1)]), // unused for 32 rays
+                nvrhi::BindingSetItem::RawBuffer_SRV(4, m_BentNormalLut[bentNormalMode][std::min(r, 1)]), // unused for 32 rays
                 nvrhi::BindingSetItem::Texture_UAV(8, mainTarget),
                 nvrhi::BindingSetItem::Sampler(0, pointClamp),
             };
@@ -520,6 +575,7 @@ namespace ao_lab
         else if (k == "filterDepth")        m_Settings.filterDepthSensitivity = std::max(value, 0.f);
         else if (k == "filterNormal")       m_Settings.filterNormalSensitivity = std::max(value, 0.f);
         else if (k == "temporalNoise")      m_Settings.temporalNoise = value != 0.f;
+        else if (k == "bentWeight")         m_Settings.bentNormalMode = std::clamp(int(value), 0, c_BentNormalModes - 1);
         else if (k == "debug")              m_Debug = DebugOutput(std::clamp(int(value), 0, int(DebugOutput::Count) - 1));
         else if (k == "debugScale")         m_DebugScale[int(m_Debug)] = value;
         else if (k == "debugMip")           m_DebugMip = std::clamp(int(value), 0, 7);
@@ -544,6 +600,7 @@ namespace ao_lab
         out.emplace_back("filterDepth", s.filterDepthSensitivity);
         out.emplace_back("filterNormal", s.filterNormalSensitivity);
         out.emplace_back("temporalNoise", s.temporalNoise ? 1.f : 0.f);
+        out.emplace_back("bentWeight", float(s.bentNormalMode));
         AoSpatiotemporalFilter::GetOptions(s.denoise, out);
         out.emplace_back("debug", defaults ? 0.f : float(int(m_Debug)));
         out.emplace_back("debugMip", defaults ? 0.f : float(m_DebugMip));
@@ -578,6 +635,11 @@ namespace ao_lab
         ImGui::SliderFloat("Backface threshold", &m_Settings.backfaceThreshold, -1.f, 1.f, "%.2f");
         ImGui::SliderFloat("Backface boost", &m_Settings.backfaceBoost, 0.f, 1.f, "%.2f");
         ImGui::Checkbox("Temporal noise", &m_Settings.temporalNoise);
+        ImGui::Combo("Bent normal weight", &m_Settings.bentNormalMode, "Cosine (upstream)\0Uniform (solid angle)\0Cosine, centered\0");
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Upstream: normalized sum of the unoccluded cosine-distributed rays (2.6 deg off N when unoccluded, 16 rays).\n"
+                "Uniform: rays weighted by the solid angle of their ring, as 'hemisphere - occluded rays' (exactly N when unoccluded).\n"
+                "Cosine, centered: upstream weights in the same 'hemisphere - occluded' form.");
 
         static const char* const filterItems[] = { "Off", "Small", "Large" };
         ImGui::Combo("CORTAO filter", reinterpret_cast<int*>(&m_Settings.filter), filterItems, IM_ARRAYSIZE(filterItems));

@@ -44,7 +44,7 @@ GLab pins an official Donut commit in `external/donut`. Run the following steps 
 | `src/lighting/AoLabLightingPass.*`, `shaders/lighting/` | Copy of Donut's `DeferredLightingPass` reading `AO_BentNormal`; bent-normal lighting switches (`ao_lighting.hlsli`) |
 | `src/preset/LabPreset.*` | Experiment presets (JSON) and batch plans: parsing, merging, file naming, batch metrics CSV |
 | `presets/`, `batches/` | Example presets and batch plans |
-| `docs/` | Notes and studies: XeGTAO bent normals, CORTAO vs XeGTAO survey (`cortao_vs_xegtao_report.md`, scripts in `tools/report_cortao_gtao/`, batches in `batches/report_cortao_gtao/`) |
+| `docs/` | Notes and studies: XeGTAO bent normals, CORTAO vs XeGTAO survey (`cortao_vs_xegtao_report.md`, scripts in `tools/report_cortao_gtao/`, batches in `batches/report_cortao_gtao/`), CORTAO bias / bent normal noise / cost vs GTAO and RTAO (`cortao_bias_perf_report.md`, `tools/report_cortao_bias/`, `batches/report_cortao_bias/`) |
 | `src/hotreload/ShaderHotReload.*` | Shader file watcher + runtime ShaderMake + staging install |
 | `src/env/EnvironmentProbe.*`, `shaders/env/` | Environment IBL probe (procedural sky or latlong HDR) and HDR background |
 | `media/env/`, `tools/make_test_env.py`, `tools/fetch_env_maps.py` | Environment maps: a generated synthetic test environment, plus two Poly Haven CC0 HDRIs fetched by the script (not in git, see `media/env/README.md`) |
@@ -75,6 +75,10 @@ file); there is no XeGTAO submodule.
 - **Ground-truth mode** sets RadiusMultiplier 1, FinalValuePower 1, FalloffRange 0.1, which removes XeGTAO's tuning for
   comparisons against RTAO. XeGTAO's built-in heuristics (small-radius fade, the 0.05 slope fudge) stay on.
 - **Temporal noise** off freezes the noise for deterministic A/B captures.
+- **Uniform bent normal** (`bentWeight=1`) replaces the cosine-weighted per-slice bent normal integral with the
+  uniform-weighted one (`docs/xegtao_bent_normal_notes.md`, section 3.2); visibility stays cosine-weighted.
+  **Slices** (`slices`, 0 = the quality level's) overrides the slice count; the step count stays that of the quality
+  level's entry point (2 for Low / Medium, 3 for High / Ultra).
 
 ## CORTAO
 
@@ -94,6 +98,11 @@ Model 6.7 for integer-texture `SampleLevel` / `Gather` (`-m 6_7` on the CORTAO l
   and a screen-space method has to stay stable when nearby geometry changes a lot between frames. The price is that the cap
   also shrinks the radius close to the camera. **Reference cap (1.0)** (`refCap=1`) raises it so CORTAO reaches the world
   radius at close range, for comparisons with RTAO and the analytic scene at the same radius.
+- **Bent normal weight** (`bentWeight`): upstream CORTAO sums the unoccluded cosine-distributed rays with equal weights,
+  which is a cosine-weighted bent normal (0). 1 = uniform-weighted: every ray gets the uniform solid angle of its ring,
+  written as "hemisphere - occluded rays" so that an unoccluded pixel returns the normal exactly; 2 = the same form with
+  cosine weights. The bent normal LUTs of modes 1 / 2 are generated at start-up (`GenerateBentNormalLut`); the changes
+  in `shaders/cortao/` are marked `GLab:`.
 - **Lookup tables:** occluder LUTs (8/16/32 rays) and bent normal LUTs (8/16 rays) as upstream; **Lookup tables** off uses
   the analytic ray tests, which is how the LUT path was checked.
 - Upstream's reference main pass `Deinterleave` omits the `& 0x5555` Morton step and only reaches 64 of the 256 pixels of a
@@ -240,6 +249,11 @@ A **batch plan** runs presets one after another and saves images, the state as c
   hash. `<prefix>.json` next to the images is the state as captured (loadable as a preset).
 - `metrics.csv` in the output folder gets one row per run and slot (A, and B in split mode) when a reference is enabled:
   bias, MAE, RMSE against the reference, bent normal error, GPU time, and the file prefix. It is recreated by each batch.
+- `runs.csv` gets one row per run in every batch (name, technique, option tag, radius, size, GPU time, file prefix),
+  with or without a reference.
+- `"dumpFrames": N` writes the raw `AO_BentNormal` of slot A for N consecutive frames per run to
+  `<prefix>_fNNN.aobn` (`"AOBN"`, uint32 width, uint32 height, then RGBA16F rows; reader in
+  `tools/report_cortao_bias/aobn.py`). A 1080p frame is 16 MB.
 - Run from the panel (**Run batch...**) or with `-batch <file>`, which exits when done. `batches/analytic_compare.json`
   (12 runs, about 15 s) and `batches/sponza_techniques.json` are examples.
 - Locked exposure is now applied immediately instead of adapting over wall-clock time, so captures no longer depend on the
@@ -268,7 +282,7 @@ Save any file under `shaders/` and the app recompiles and reloads it, usually wi
 | `-vk` / `-dx12` | Graphics API (default DX12) |
 | `-debug` | D3D12 debug layer / Vulkan validation + NVRHI validation |
 | `-techA <t>`, `-techB <t>` | Technique id or name: 0 `none`, 1 `ssao` (Donut SSAO), 2 `xegtao`, 8 `rtao` (reference), 9 `fsao`, 10 `cortao` |
-| `-optA key=value`, `-optB key=value` | Technique option. Donut SSAO: `amount`, `surfaceBias`, `powerExponent`, `backgroundViewDepth`, `directional` (0/1), `bentNormalK`. XeGTAO: `quality` (0-3), `denoisePasses` (0-3), `radiusMultiplier`, `falloffRange`, `sampleDistributionPower`, `thinOccluderCompensation`, `finalValuePower`, `depthMipSamplingOffset`, `depthMipSource` (0 XeGTAO, 1 farthest, 2 nearest), `sliceMode` (0 XeGTAO screen XY, 1 view-tangent uniform, 2 screen XY + Jacobian), `screenBounds` (0 clamp, 1 discard OOB), `powerAfterDenoise` (0/1), `fp32`, `temporalNoise`, `preset` (0 defaults, 1 ground truth), `debug` (1 reconstruction, 2 normals, 3 view normal, 4 depth MIP, 5 edges), `debugScale`, `debugMip`. RTAO: `mode` (0 progressive, 1 matched), `raysPerFrame`, `maxSamples`, `seed`, `normalBias`, `tMin`, `alphaTest` (0/1), `frozen`, plus denoiser keys (`spatialPasses`, `depthSigma`, `normalPower`, `temporal`, `temporalAlpha`, `temporalDepthThresh`, `temporalNormalThresh`, `clampHistory`, `motionVectors` (0/1: reproject moving pixels with the G-buffer motion vectors), `historyLength` (0/1: per-pixel history length, alpha = max(1/(n+1), temporalAlpha)), `dynamicHistoryCap` (history cap for moving pixels, default 4)). FSAO: `numPairs`, `numSteps`, `thickness`, `depthBias`, `normalBias`, `temporalNoise`, `stepJitter`, plus the same denoiser keys. CORTAO: `samples` (4/8/16/32), `rays` (8/16/32), `lut` (0/1), `worldRadius` (0/1), `screenRatio`, `refCap` (0/1: screen-space cap 1.0 for reference comparisons), `mipBias`, `maxSlope`, `backfaceThreshold`, `backfaceBoost`, `filter` (0 off, 1 small, 2 large), `filterDepth`, `filterNormal`, `temporalNoise`, `debug` (1 reconstruction, 2 projection, 3 packed normal, 4 view normal, 5 packed depth MIP), `debugScale`, `debugMip`, plus the same denoiser keys |
+| `-optA key=value`, `-optB key=value` | Technique option. Donut SSAO: `amount`, `surfaceBias`, `powerExponent`, `backgroundViewDepth`, `directional` (0/1), `bentNormalK`. XeGTAO: `quality` (0-3), `denoisePasses` (0-3), `radiusMultiplier`, `falloffRange`, `sampleDistributionPower`, `thinOccluderCompensation`, `finalValuePower`, `depthMipSamplingOffset`, `depthMipSource` (0 XeGTAO, 1 farthest, 2 nearest), `sliceMode` (0 XeGTAO screen XY, 1 view-tangent uniform, 2 screen XY + Jacobian), `screenBounds` (0 clamp, 1 discard OOB), `powerAfterDenoise` (0/1), `fp32`, `temporalNoise`, `preset` (0 defaults, 1 ground truth), `bentWeight` (0 cosine, 1 uniform bent normal), `slices` (0 = quality level's), `debug` (1 reconstruction, 2 normals, 3 view normal, 4 depth MIP, 5 edges), `debugScale`, `debugMip`. None: `pack` (0, 1 = view-space z in `w`, 2 = N.V in `w`; for offline analysis of dumps). RTAO: `mode` (0 progressive, 1 matched), `raysPerFrame`, `maxSamples`, `seed`, `normalBias`, `tMin`, `alphaTest` (0/1), `frozen`, `bentWeight` (0 cosine, 1 uniform: one extra uniformly distributed ray per sample for the bent normal), plus denoiser keys (`spatialPasses`, `depthSigma`, `normalPower`, `temporal`, `temporalAlpha`, `temporalDepthThresh`, `temporalNormalThresh`, `clampHistory`, `motionVectors` (0/1: reproject moving pixels with the G-buffer motion vectors), `historyLength` (0/1: per-pixel history length, alpha = max(1/(n+1), temporalAlpha)), `dynamicHistoryCap` (history cap for moving pixels, default 4)). FSAO: `numPairs`, `numSteps`, `thickness`, `depthBias`, `normalBias`, `temporalNoise`, `stepJitter`, plus the same denoiser keys. CORTAO: `samples` (4/8/16/32), `rays` (8/16/32), `bentWeight` (0 upstream cosine, 1 uniform, 2 cosine centred), `lut` (0/1), `worldRadius` (0/1), `screenRatio`, `refCap` (0/1: screen-space cap 1.0 for reference comparisons), `mipBias`, `maxSlope`, `backfaceThreshold`, `backfaceBoost`, `filter` (0 off, 1 small, 2 large), `filterDepth`, `filterNormal`, `temporalNoise`, `debug` (1 reconstruction, 2 projection, 3 packed normal, 4 view normal, 5 packed depth MIP), `debugScale`, `debugMip`, plus the same denoiser keys |
 | `-split` | A/B split screen |
 | `-view <n>` | Debug view: 0 lit, 1 visibility, 2 bent normal, 3 bent-vs-N angle, 4 visible cone half-angle, 5 visibility - reference, 6 bent normal error vs reference, 7 G-buffer normal, 8 technique debug output, 9 lighting: specular occlusion, 10 lighting: diffuse visibility, 11 lighting: direct light kept |
 | `-radius <m>` | Shared world-space AO radius |

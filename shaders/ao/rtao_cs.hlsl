@@ -65,6 +65,14 @@ float3 SampleCosineHemisphere(float2 u, float3 T, float3 B, float3 N)
     return normalize(x * T + y * B + z * N);
 }
 
+float3 SampleUniformHemisphere(float2 u, float3 T, float3 B, float3 N)
+{
+    float z = saturate(u.x);
+    float r = sqrt(saturate(1.0 - z * z));
+    float phi = kTwoPi * u.y;
+    return normalize(r * cos(phi) * T + r * sin(phi) * B + z * N);
+}
+
 // Evaluates non-opaque triangle candidates (AlphaTested cutouts and translucent skips)
 // using the exact opacity rule from Donut's scene_material.hlsli.
 bool EvaluateNonOpaqueCandidate(uint instanceIndex, uint primitiveIndex, uint geometryIndex, float2 rayBary)
@@ -155,43 +163,58 @@ void CSRtaoTrace(uint2 dispatchThreadId : SV_DispatchThreadID)
     float visSum = 0.0;
     float3 bentSum = 0.0;
 
+    // RTAO_BENT_UNIFORM: the cosine ray still gives the visibility (identical to RTAO_BENT_COSINE, same samples); a
+    // second, uniformly distributed ray per sample gives the solid-angle-weighted bent normal. Reweighting the cosine
+    // rays by 1 / cos instead would have unbounded variance.
+    const bool uniformBent = g_Const.bentNormalWeight == RTAO_BENT_UNIFORM;
+    const float2 shiftUniform = float2(UintToUnitFloat(PcgHash(h1)), UintToUnitFloat(PcgHash(PcgHash(h1))));
+    const uint rayKinds = uniformBent ? 2u : 1u;
+
     [loop]
     for (uint i = 0; i < numRays; ++i)
     {
         uint s = sampleStart + i;
         // R2 sequence (plastic constant) with integer fixed-point wrap so long-running Matched mode never loses precision.
         float2 r2 = float2(uint2(s * 3242174889u, s * 2447445413u)) * (1.0 / 4294967296.0);
-        float2 u = frac(shift + r2);
-        float3 dir = SampleCosineHemisphere(u, T, B_tan, N);
 
-        RayDesc ray;
-        ray.Origin = rayOrigin;
-        ray.Direction = dir;
-        ray.TMin = g_Const.tMin;
-        ray.TMax = max(g_Const.radiusWorld, g_Const.tMin + 1e-4);
-
-        // Opaque triangles commit in hardware; non-opaque candidates (AlphaTested/translucent) run EvaluateNonOpaqueCandidate.
-        RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
-        q.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, 0xFF, ray);
-        while (q.Proceed())
+        [loop]
+        for (uint kind = 0; kind < rayKinds; ++kind)
         {
-            if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
+            float3 dir = (kind == 0u)
+                ? SampleCosineHemisphere(frac(shift + r2), T, B_tan, N)
+                : SampleUniformHemisphere(frac(shiftUniform + r2), T, B_tan, N);
+
+            RayDesc ray;
+            ray.Origin = rayOrigin;
+            ray.Direction = dir;
+            ray.TMin = g_Const.tMin;
+            ray.TMax = max(g_Const.radiusWorld, g_Const.tMin + 1e-4);
+
+            // Opaque triangles commit in hardware; non-opaque candidates (AlphaTested/translucent) run EvaluateNonOpaqueCandidate.
+            RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH> q;
+            q.TraceRayInline(t_SceneBVH, RAY_FLAG_NONE, 0xFF, ray);
+            while (q.Proceed())
             {
-                if (EvaluateNonOpaqueCandidate(
-                    q.CandidateInstanceID(),
-                    q.CandidatePrimitiveIndex(),
-                    q.CandidateGeometryIndex(),
-                    q.CandidateTriangleBarycentrics()))
+                if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
                 {
-                    q.CommitNonOpaqueTriangleHit();
+                    if (EvaluateNonOpaqueCandidate(
+                        q.CandidateInstanceID(),
+                        q.CandidatePrimitiveIndex(),
+                        q.CandidateGeometryIndex(),
+                        q.CandidateTriangleBarycentrics()))
+                    {
+                        q.CommitNonOpaqueTriangleHit();
+                    }
                 }
             }
-        }
 
-        if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
-        {
-            visSum += 1.0;
-            bentSum += dir;
+            if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT)
+            {
+                if (kind == 0u)
+                    visSum += 1.0;
+                if (kind == (uniformBent ? 1u : 0u))
+                    bentSum += dir;
+            }
         }
     }
 

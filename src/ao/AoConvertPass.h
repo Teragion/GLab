@@ -22,6 +22,7 @@ namespace ao_lab
         {
             float powerExponent = 2.f;
             float bentNormalStrength = 1.f;
+            int packMode = 0;   // Mode::None only: AO_CONVERT_PACK_* (0: w = 1, 1: w = view depth, 2: w = N.V)
         };
 
         explicit AoConvertPass(const AoContext& context);

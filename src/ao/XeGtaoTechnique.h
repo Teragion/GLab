@@ -61,6 +61,8 @@ namespace ao_lab
             bool powerAfterDenoise = false;     // apply FinalValuePower after denoise instead of before
             bool fp32 = false;                  // false: XeGTAO's fp16 path (DX12); Vulkan always uses fp32
             bool temporalNoise = true;          // NoiseIndex = frame % 64 (XeGTAO default with TAA); off = fixed noise
+            bool uniformBentNormal = false;     // XEGTAO_BENT_UNIFORM: solid-angle-weighted bent normal (visibility stays cosine)
+            int sliceCount = 0;                 // > 0: slices per pixel instead of the quality level's (steps: 2 for low / medium, 3 otherwise)
         };
 
         explicit XeGtaoTechnique(const AoContext& context);
@@ -72,7 +74,7 @@ namespace ao_lab
 
         // Keys: quality, denoisePasses, radiusMultiplier, falloffRange, sampleDistributionPower, thinOccluderCompensation,
         // finalValuePower, depthMipSamplingOffset, depthMipSource (0/1/2), sliceMode (0/1/2), screenBounds (0/1),
-        // powerAfterDenoise (0/1), fp32 (0/1), temporalNoise (0/1),
+        // powerAfterDenoise (0/1), fp32 (0/1), temporalNoise (0/1), bentWeight (0 cosine, 1 uniform), slices (0 = quality's),
         // preset (0 XeGTAO defaults, 1 ground truth),
         // debug (DebugOutput), debugScale, debugMip
         bool SetOption(const char* key, float value) override;

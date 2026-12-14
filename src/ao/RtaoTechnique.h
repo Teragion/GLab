@@ -31,6 +31,7 @@ namespace ao_lab
             float    tMin = 0.001f;          // ray TMin (meters)
             bool     alphaTest = true;       // evaluate alpha-tested cutouts via bindless textures
             bool     frozen = false;         // Progressive: keep current converged buffer without tracing
+            bool     uniformBentNormal = false; // RTAO_BENT_UNIFORM: one extra uniform ray per sample for the bent normal
             AoSpatiotemporalFilter::Settings denoise;
         };
 
@@ -42,6 +43,7 @@ namespace ao_lab
         void DrawUI() override;
 
         // Keys: mode (0 progressive, 1 matched), raysPerFrame, maxSamples, seed, normalBias, tMin, frozen,
+        // bentWeight (0 cosine, 1 uniform: the bent normal comes from one extra uniformly distributed ray per sample),
         // plus AoSpatiotemporalFilter keys (spatialPasses, depthSigma, normalPower, temporal, temporalAlpha, ...).
         bool SetOption(const char* key, float value) override;
         void GetOptions(AoOptionList& out, bool defaults = false) const override;
@@ -94,6 +96,7 @@ namespace ao_lab
         uint32_t m_LastSeed = 0;
         Mode m_LastMode = Mode::Progressive;
         bool m_LastAlphaTest = true;
+        bool m_LastUniformBentNormal = false;
         donut::math::float4x4 m_LastWorldToView = donut::math::float4x4::zero();
         donut::math::float4x4 m_LastViewToClipNoOffset = donut::math::float4x4::zero();
         bool m_HasPreviousState = false;

@@ -76,6 +76,8 @@
 #include "hotreload/ShaderHotReload.h"
 #include "env/EnvironmentProbe.h"
 #include "preset/LabPreset.h"
+#include <filesystem>
+#include <fstream>
 #include <optional>
 #include <unordered_set>
 
@@ -123,6 +125,46 @@ static int g_MotionStartFrame = 0;         // -motionStartFrame <n>: animations 
 static bool g_CameraVelocityEnabled = false; // -cameraVel vx vy vz: move the first-person camera (m/s, keeps its direction)
 static dm::float3 g_CameraVelocity;
 static int g_AutoScreenshotCount = 1;      // -screenshotCount <n>: save n consecutive frames (<stem>_000<ext>, ...)
+
+// Raw readback of an RGBA16F texture (batch "dumpFrames"): "AOBN", uint32 width, uint32 height, then height rows of
+// width x 4 half floats. Blocks until the GPU has finished the copy.
+static bool DumpRgba16fTexture(nvrhi::IDevice* device, nvrhi::ITexture* texture, const std::string& path)
+{
+    const nvrhi::TextureDesc& source = texture->getDesc();
+    if (source.format != nvrhi::Format::RGBA16_FLOAT)
+        return false;
+
+    nvrhi::TextureDesc desc;
+    desc.width = source.width;
+    desc.height = source.height;
+    desc.format = source.format;
+    desc.debugName = "AoDumpStaging";
+    nvrhi::StagingTextureHandle staging = device->createStagingTexture(desc, nvrhi::CpuAccessMode::Read);
+    nvrhi::CommandListHandle commandList = device->createCommandList();
+    if (!staging || !commandList)
+        return false;
+
+    commandList->open();
+    commandList->copyTexture(staging, nvrhi::TextureSlice(), texture, nvrhi::TextureSlice());
+    commandList->close();
+    device->executeCommandList(commandList);
+    device->waitForIdle();
+
+    size_t rowPitch = 0;
+    const uint8_t* data = static_cast<const uint8_t*>(device->mapStagingTexture(
+        staging, nvrhi::TextureSlice(), nvrhi::CpuAccessMode::Read, &rowPitch));
+    if (!data)
+        return false;
+
+    std::ofstream out(path, std::ios::binary);
+    const uint32_t header[2] = { source.width, source.height };
+    out.write("AOBN", 4);
+    out.write(reinterpret_cast<const char*>(header), sizeof(header));
+    for (uint32_t y = 0; y < source.height; y++)
+        out.write(reinterpret_cast<const char*>(data + size_t(y) * rowPitch), std::streamsize(source.width) * 8);
+    device->unmapStagingTexture(staging);
+    return bool(out);
+}
 
 struct CameraPreset
 {
@@ -447,6 +489,8 @@ private:
         size_t runIndex = 0;
         Phase phase = Phase::Apply;
         size_t outputIndex = 0;
+        int dumpIndex = 0;                                       // raw AO dumps written for this run (plan.dumpFrames)
+        std::string dumpPath;                                    // raw AO dump to write at the end of this frame
         bool finishRunAfterFrame = false;
         std::string filePrefix;                                  // absolute, without view key and extension
         std::vector<std::string> savedFiles;
@@ -1862,6 +1906,13 @@ public:
             m_ui.ScreenshotFileName = "";
         }
 
+        if (m_Batch.active && !m_Batch.dumpPath.empty())
+        {
+            if (!DumpRgba16fTexture(GetDevice(), m_RenderTargets->AoBentNormal[0], m_Batch.dumpPath))
+                log::warning("Could not write '%s'", m_Batch.dumpPath.c_str());
+            m_Batch.dumpPath.clear();
+        }
+
         if (m_Batch.active && m_Batch.finishRunAfterFrame)
             FinishBatchRun();
 
@@ -2456,6 +2507,7 @@ public:
             return false;
         }
         std::filesystem::remove(plan.outputDir / "metrics.csv", ec);   // rows of this batch only
+        std::filesystem::remove(plan.outputDir / "runs.csv", ec);
 
         m_Batch = BatchState();
         m_Batch.active = true;
@@ -2542,6 +2594,7 @@ public:
             stem += "_r" + FormatCompact(m_ui.AoRadiusWorld);
             b.filePrefix = (b.plan.outputDir / SanitizeFileName(stem)).generic_string();
             b.outputIndex = 0;
+            b.dumpIndex = 0;
             b.savedFiles.clear();
             b.phase = BatchState::Phase::Capture;
         }
@@ -2557,7 +2610,21 @@ public:
             b.savedFiles.push_back(std::filesystem::path(m_ui.ScreenshotFileName).filename().generic_string());
             break;
         }
-        if (b.outputIndex >= b.plan.outputs.size())
+        if (!m_ui.ScreenshotFileName.empty())
+        {
+            if (b.outputIndex >= b.plan.outputs.size() && b.plan.dumpFrames <= 0)
+                b.finishRunAfterFrame = true;
+            return;
+        }
+
+        // Then: raw AO_BentNormal of consecutive frames (technique A), one per frame, for offline noise statistics
+        if (b.dumpIndex < b.plan.dumpFrames)
+        {
+            char suffix[16];
+            snprintf(suffix, sizeof(suffix), "_f%03d.aobn", b.dumpIndex++);
+            b.dumpPath = b.filePrefix + suffix;
+        }
+        if (b.dumpIndex >= b.plan.dumpFrames)
             b.finishRunAfterFrame = true;
     }
 
@@ -2571,6 +2638,28 @@ public:
         LabPreset requested;
         std::string error;
         PresetFromJson(run.preset, requested, error);
+
+        // runs.csv: one row per run, with or without a reference (GPU time of technique A, raw dump count)
+        {
+            const std::filesystem::path csvPath = b.plan.outputDir / "runs.csv";
+            std::error_code ec;
+            const bool writeHeader = !std::filesystem::exists(csvPath, ec) || std::filesystem::file_size(csvPath, ec) == 0;
+            std::ofstream out(csvPath, std::ios::out | std::ios::app);
+            if (out)
+            {
+                if (writeHeader)
+                    out << "run,name,technique,tag,radius_m,width,height,gpu_ms,dump_frames,files\n";
+                const std::string technique = GetAoTechniqueKey(m_ui.AoTechnique[0]);
+                const std::string fileTag = TechniqueFileTag(0);
+                m_GpuTimers[0].Poll();
+                const nvrhi::TextureDesc& aoDesc = m_RenderTargets->AoBentNormal[0]->getDesc();
+                out << (b.runIndex + 1) << ",\"" << run.name << "\",\"" << technique << "\",\""
+                    << (fileTag.size() > technique.size() ? fileTag.substr(technique.size() + 1) : std::string()) << "\","
+                    << m_ui.AoRadiusWorld << ',' << aoDesc.width << ',' << aoDesc.height << ','
+                    << (m_GpuTimers[0].HasSample() ? m_GpuTimers[0].GetSmoothedMs() : 0.f) << ',' << b.dumpIndex << ",\""
+                    << std::filesystem::path(b.filePrefix).filename().generic_string() << "\"\n";
+            }
+        }
 
         if (b.plan.metrics && m_RefValid && m_AoMetricsPass)
         {

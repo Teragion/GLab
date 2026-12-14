@@ -25,8 +25,13 @@ struct AoConvertConstants
 
     float   powerExponent;       // DO mode: visibility = pow(saturate(1 - w), powerExponent), matches the scalar path
     float   bentNormalStrength;  // DO mode: B = normalize(N - k * occlusionDir)   [approximation, experimental]
-    float2  padding;
+    uint    packMode;            // NONE mode: AO_CONVERT_PACK_* (G-buffer data in w for offline analysis of raw dumps)
+    float   padding;
 };
+
+#define AO_CONVERT_PACK_NONE         0  // w = 1 (visibility)
+#define AO_CONVERT_PACK_VIEW_Z       1  // w = linear view depth (m)
+#define AO_CONVERT_PACK_N_DOT_V      2  // w = dot(N, V), V = unit vector from the surface to the camera
 
 // ao_debug_ps.hlsl view modes
 #define AO_DEBUG_VISIBILITY          1
@@ -79,6 +84,10 @@ struct AoSplitConstants
 #define XEGTAO_BOUNDS_CLAMP             0  // XeGTAO native: PointClamp depth + unclamped screenPos
 #define XEGTAO_BOUNDS_DISCARD           1  // discard out-of-bounds samples (weight = 0 -> flat tangent fallback)
 
+// Bent normal weighting (visibility stays cosine-weighted in both). See docs/xegtao_bent_normal_notes.md section 3.
+#define XEGTAO_BENT_COSINE              0  // XeGTAO native: integral of w (n.w) over the visible arcs
+#define XEGTAO_BENT_UNIFORM             1  // integral of w over the visible arcs (solid-angle measure |sin| dtheta dphi)
+
 // CSDebug outputs (technique debug texture)
 #define XEGTAO_DEBUG_NONE            0
 #define XEGTAO_DEBUG_RECONSTRUCTION  1  // |P_xegtao - P_donut| / z, heat map up to debugScale (relative error)
@@ -99,7 +108,12 @@ struct XeGtaoAdapterConstants
     uint    sliceMode;          // XEGTAO_SLICE_*
     uint    screenBoundsMode;   // XEGTAO_BOUNDS_*
     uint    powerAfterDenoise;  // 0: pow(V, FinalValuePower) in MainPass (XeGTAO); 1: apply in UnpackToCommon after denoise
+    uint    bentNormalWeight;   // XEGTAO_BENT_*
+
+    uint    sliceCountOverride; // > 0: slices per pixel instead of the entry point's count (steps stay compile-time)
     uint    padding0;
+    uint    padding1;
+    uint    padding2;
 };
 
 // ---------------------------------------------------------------------------
@@ -209,6 +223,9 @@ struct AoDenoiseConstants
 #define RTAO_MODE_PROGRESSIVE        0
 #define RTAO_MODE_MATCHED            1
 
+#define RTAO_BENT_COSINE             0  // bent normal = mean unoccluded direction of the cosine-distributed rays
+#define RTAO_BENT_UNIFORM            1  // one extra uniformly distributed ray per sample: solid-angle-weighted bent normal
+
 struct RtaoConstants
 {
     PlanarViewConstants view;
@@ -224,7 +241,8 @@ struct RtaoConstants
     uint    mode;                 // RTAO_MODE_*
 
     uint    alphaTest;            // 1: evaluate alpha-tested cutouts via bindless UV/material lookup
-    uint3   padding;
+    uint    bentNormalWeight;     // RTAO_BENT_*
+    uint2   padding;
 };
 
 // ---------------------------------------------------------------------------

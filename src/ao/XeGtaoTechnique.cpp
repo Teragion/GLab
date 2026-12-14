@@ -235,6 +235,8 @@ namespace ao_lab
         adapter.sliceMode = uint32_t(m_Settings.sliceMode);
         adapter.screenBoundsMode = uint32_t(m_Settings.screenBounds);
         adapter.powerAfterDenoise = m_Settings.powerAfterDenoise ? 1u : 0u;
+        adapter.bentNormalWeight = m_Settings.uniformBentNormal ? XEGTAO_BENT_UNIFORM : XEGTAO_BENT_COSINE;
+        adapter.sliceCountOverride = uint32_t(std::clamp(m_Settings.sliceCount, 0, 32));
         commandList->writeBuffer(m_AdapterConstants, &adapter, sizeof(adapter));
 
         nvrhi::ISampler* pointClamp = m_Context.commonPasses->m_PointClampSampler;
@@ -382,6 +384,8 @@ namespace ao_lab
         else if (k == "powerAfterDenoise")          m_Settings.powerAfterDenoise = value != 0.f;
         else if (k == "fp32")                       m_Settings.fp32 = value != 0.f;
         else if (k == "temporalNoise")              m_Settings.temporalNoise = value != 0.f;
+        else if (k == "bentWeight")                 m_Settings.uniformBentNormal = value != 0.f;
+        else if (k == "slices")                     m_Settings.sliceCount = std::clamp(int(value), 0, 32);
         else if (k == "preset")                     { if (value != 0.f) ApplyGroundTruthPreset(); else ApplyDefaultPreset(); }
         else if (k == "debug")                      m_Debug = DebugOutput(std::clamp(int(value), 0, int(DebugOutput::Count) - 1));
         else if (k == "debugScale")                 m_DebugScale[int(m_Debug)] = value;
@@ -407,6 +411,8 @@ namespace ao_lab
         out.emplace_back("powerAfterDenoise", s.powerAfterDenoise ? 1.f : 0.f);
         out.emplace_back("fp32", s.fp32 ? 1.f : 0.f);
         out.emplace_back("temporalNoise", s.temporalNoise ? 1.f : 0.f);
+        out.emplace_back("bentWeight", s.uniformBentNormal ? 1.f : 0.f);
+        out.emplace_back("slices", float(s.sliceCount));
         out.emplace_back("debug", defaults ? 0.f : float(int(m_Debug)));
         out.emplace_back("debugMip", defaults ? 0.f : float(m_DebugMip));
     }
@@ -439,6 +445,12 @@ namespace ao_lab
         ImGui::Checkbox("Temporal noise", &m_Settings.temporalNoise);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("NoiseIndex = frame %% 64, meant to be resolved by TAA (XeGTAO default).\nOff: the same noise every frame, for deterministic A/B captures.");
+
+        ImGui::Checkbox("Uniform-weighted bent normal", &m_Settings.uniformBentNormal);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Bent normal = mean unoccluded direction by solid angle instead of XeGTAO's cosine weighting.\n"
+                "Visibility stays cosine-weighted. Noisier at grazing angles with few slices (docs/xegtao_bent_normal_notes.md).");
+        ImGui::SliderInt("Slices (0 = quality's)", &m_Settings.sliceCount, 0, 16);
 
         if (ImGui::Button("XeGTAO defaults"))
             ApplyDefaultPreset();

@@ -876,6 +876,7 @@ namespace ao_lab
         out.imageExtension = "." + format;
         out.warmupFrames = std::max(1, int(ReadFloat(root, "warmupFrames", float(out.warmupFrames))));
         out.metrics = ReadBool(root, "metrics", out.metrics);
+        out.dumpFrames = std::clamp(int(ReadFloat(root, "dumpFrames", 0.f)), 0, 1024);
 
         const Json::Value& outputs = root["outputs"];
         if (outputs.isArray())

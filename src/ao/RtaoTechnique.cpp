@@ -141,7 +141,8 @@ namespace ao_lab
         const uint32_t sceneRev = inputs.rtScene ? inputs.rtScene->GetRevision() : 0u;
         if (width != m_LastWidth || height != m_LastHeight || sceneRev != m_LastSceneRevision)
             return true;
-        if (m_LastMode != m_Settings.mode || m_LastSeed != m_Settings.seed || m_LastAlphaTest != m_Settings.alphaTest)
+        if (m_LastMode != m_Settings.mode || m_LastSeed != m_Settings.seed || m_LastAlphaTest != m_Settings.alphaTest
+            || m_LastUniformBentNormal != m_Settings.uniformBentNormal)
             return true;
         if (std::fabs(inputs.radiusWorld - m_LastRadius) > 1e-6f
             || std::fabs(m_Settings.normalBias - m_LastNormalBias) > 1e-7f
@@ -223,6 +224,7 @@ namespace ao_lab
                 cb.seed = m_Settings.seed;
                 cb.mode = RTAO_MODE_PROGRESSIVE;
                 cb.alphaTest = m_Settings.alphaTest ? 1u : 0u;
+                cb.bentNormalWeight = m_Settings.uniformBentNormal ? RTAO_BENT_UNIFORM : RTAO_BENT_COSINE;
                 commandList->writeBuffer(m_ConstantBuffer, &cb, sizeof(cb));
 
                 nvrhi::ComputeState state;
@@ -255,6 +257,7 @@ namespace ao_lab
             cb.seed = m_Settings.seed;
             cb.mode = RTAO_MODE_MATCHED;
             cb.alphaTest = m_Settings.alphaTest ? 1u : 0u;
+            cb.bentNormalWeight = m_Settings.uniformBentNormal ? RTAO_BENT_UNIFORM : RTAO_BENT_COSINE;
             commandList->writeBuffer(m_ConstantBuffer, &cb, sizeof(cb));
 
             commandList->beginMarker("RayTrace");
@@ -288,6 +291,7 @@ namespace ao_lab
             m_LastSeed = m_Settings.seed;
             m_LastMode = m_Settings.mode;
             m_LastAlphaTest = m_Settings.alphaTest;
+            m_LastUniformBentNormal = m_Settings.uniformBentNormal;
             m_LastWorldToView = vc.matWorldToView;
             m_LastViewToClipNoOffset = vc.matViewToClipNoOffset;
             m_HasPreviousState = true;
@@ -311,6 +315,7 @@ namespace ao_lab
         else if (k == "tMin")          { m_Settings.tMin = std::max(1e-5f, value); ResetHistory(); }
         else if (k == "alphaTest")     { m_Settings.alphaTest = value != 0.f; ResetHistory(); }
         else if (k == "frozen")        m_Settings.frozen = value != 0.f;
+        else if (k == "bentWeight")    { m_Settings.uniformBentNormal = value != 0.f; ResetHistory(); }
         else return AoSpatiotemporalFilter::SetOption(m_Settings.denoise, key, value);
         return true;
     }
@@ -326,6 +331,7 @@ namespace ao_lab
         out.emplace_back("normalBias", s.normalBias);
         out.emplace_back("tMin", s.tMin);
         out.emplace_back("alphaTest", s.alphaTest ? 1.f : 0.f);
+        out.emplace_back("bentWeight", s.uniformBentNormal ? 1.f : 0.f);
         AoSpatiotemporalFilter::GetOptions(s.denoise, out);
     }
 

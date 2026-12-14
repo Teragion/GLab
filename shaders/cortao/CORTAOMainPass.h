@@ -10,6 +10,8 @@
 //             Duff et al. 2017's branchless ONB, which is valid over the whole sphere.
 //           - World-space radius: CORTAOMainPassParameters.viewSpaceRadius (> 0) caps the radius, while the
 //             screen-space limit (maxApparentCircleRadiusCoefficient) is kept. 0 = original behaviour.
+//           - Bent normal weighting: CORTAOMainPassParameters.bentNormalMode (CORTAO_BENT_NORMAL_*). 0 = original
+//             (normalized sum of the unoccluded, cosine-distributed rays, i.e. a cosine-weighted bent normal).
 // CORTAO Carbon Engine Implementation v1.0.0
 //
 // © 2026 Fenris Creations. All rights reserved.
@@ -87,10 +89,23 @@ struct CORTAOMainPassParameters
 
 	// GLab: world-space radius (view space has no scale). <= 0: screen-space radius only (original behaviour).
 	float viewSpaceRadius;
-	uint _padding0;
+	// GLab: CORTAO_BENT_NORMAL_*. With CORTAO_BENT_NORMAL_LOOKUP_TABLE the application binds the matching table.
+	uint bentNormalMode;
 	uint _padding1;
 	uint _padding2;
 };
+
+// GLab: bent normal weighting.
+//   ORIGINAL         normalize( sum of unoccluded rays ). The rays are cosine-distributed, so this is the cosine-weighted
+//                    bent normal. The golden-angle spiral does not sum to the normal: an unoccluded pixel gets a bent
+//                    normal 2.6 degrees off N with 16 rays (4.8 with 8, 1.4 with 32), in the randomly rotated tangent frame.
+//   UNIFORM          each ray weighted by the solid angle of its ring (cos^2 in [1 - (i+1)/N, 1 - i/N]), evaluated as
+//                    "whole hemisphere - occluded rays" so that an unoccluded pixel returns exactly N. (Summing the
+//                    weighted unoccluded rays directly leaves a 20 degree residual with 16 rays.)
+//   COSINE_CENTERED  the original weights in the same "hemisphere - occluded" form.
+#define CORTAO_BENT_NORMAL_ORIGINAL 0u
+#define CORTAO_BENT_NORMAL_UNIFORM 1u
+#define CORTAO_BENT_NORMAL_COSINE_CENTERED 2u
 
 
 //Public functions
@@ -337,13 +352,38 @@ float CortaoResolveOcclusion( uint rayBits )
 
 
 
-float3 CortaoResolveBentNormal( uint rayBits )
+// GLab: relative solid angle of the ring that ray rayIndex stands for (the weights average to about 1).
+float CortaoRayUniformWeight( uint rayIndex )
+{
+	float inner = sqrt( 1.0 - float( rayIndex ) / float( CORTAO_RAY_COUNT ) );
+	float outer = sqrt( 1.0 - float( rayIndex + 1u ) / float( CORTAO_RAY_COUNT ) );
+	return ( inner - outer ) * float( CORTAO_RAY_COUNT );
+}
+
+float3 CortaoResolveBentNormal( uint rayBits, uint bentNormalMode )
 {
 
 #if CORTAO_BENT_NORMAL_LOOKUP_TABLE
-	return CortaoLoadBentNormalLookupTable( rayBits );
+	return CortaoLoadBentNormalLookupTable( rayBits ); // GLab: the table bound by the application matches bentNormalMode
 
 #else
+	// GLab: weighted "hemisphere - occluded rays" forms, see CORTAO_BENT_NORMAL_*.
+	if( bentNormalMode != CORTAO_BENT_NORMAL_ORIGINAL )
+	{
+		float hemisphereZ = 0.0;
+		float3 occluded = float3( 0, 0, 0 );
+		[unroll] for( uint j = 0; j < CORTAO_RAY_COUNT; j++ )
+		{
+			float3 rayDirection = CortaoRayDirection( j );
+			float weight = bentNormalMode == CORTAO_BENT_NORMAL_UNIFORM ? CortaoRayUniformWeight( j ) : float( 1.0 );
+			hemisphereZ += rayDirection.z * weight;
+			occluded += rayDirection * ( ( rayBits & ( 1u << j ) ) != 0u ? weight : float( 0.0 ) );
+		}
+		float3 weighted = float3( 0, 0, hemisphereZ ) - occluded;
+		// Every ray blocked: only the spiral's residual is left, which has no meaning. Return the normal.
+		return occluded.z >= hemisphereZ * 0.9999 ? float3( 0, 0, 1 ) : normalize( weighted );
+	}
+
 	//Calculate the bent normal as the sum of all unoccluded rays.
 	float3 bentNormal = float3( 0, 0, 0 );
 	[unroll] for( uint i = 0; i < CORTAO_RAY_COUNT; i++ )
@@ -477,7 +517,7 @@ void CortaoMainPass( uint2 pixelCoords, CORTAOMainPassParameters params )
 
 
 	float occlusion = CortaoResolveOcclusion( rayBits );
-	float3 bentNormal = mul( CortaoResolveBentNormal( rayBits ), tangentSpaceTransform ); //Transform tangent space bent normal back to view space.
+	float3 bentNormal = mul( CortaoResolveBentNormal( rayBits, params.bentNormalMode ), tangentSpaceTransform ); //Transform tangent space bent normal back to view space.
 
 	CortaoWriteResult( int2( pixelCoords ), occlusion, bentNormal, tangentSpaceTransform, rayBits );
 }

@@ -128,7 +128,8 @@ struct CORTAOMainPassParameters
 
 	// GLab: world-space radius (see CORTAOMainPass.h).
 	float viewSpaceRadius;
-	uint32_t _padding0;
+	// GLab: bent normal weighting, CORTAO_BENT_NORMAL_* in CORTAOMainPass.h (0 = original). Set by the application.
+	uint32_t bentNormalMode;
 	uint32_t _padding1;
 	uint32_t _padding2;
 };
@@ -191,7 +192,7 @@ inline void PopulateMainPassParameters( const CORTAOConfigurationParameters& con
 	parameters->backfaceBoost = configuration.backfaceBoost;
 
 	parameters->viewSpaceRadius = configuration.worldRadius; // GLab
-	parameters->_padding0 = 0;
+	parameters->bentNormalMode = 0; // GLab: original; the application overrides it
 	parameters->_padding1 = 0;
 	parameters->_padding2 = 0;
 }
