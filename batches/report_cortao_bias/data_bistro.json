@@ -1,0 +1,276 @@
+{
+ "output": "out/bias_report/data_bistro",
+ "outputs": [
+  "visibility",
+  "bentNormal"
+ ],
+ "warmupFrames": 60,
+ "dumpFrames": 32,
+ "metrics": false,
+ "base": "../../presets/bistro_base.json",
+ "runs": [
+  {
+   "name": "long_street",
+   "camera": {
+    "preset": 3
+   },
+   "reference": {
+    "enabled": false
+   }
+  },
+  {
+   "name": "dining_room",
+   "camera": {
+    "preset": 4
+   },
+   "reference": {
+    "enabled": false
+   }
+  },
+  {
+   "name": "bar_counter",
+   "camera": {
+    "preset": 5
+   },
+   "reference": {
+    "enabled": false
+   }
+  }
+ ],
+ "variants": [
+  {
+   "name": "gbuf_z",
+   "techniqueA": {
+    "id": "none",
+    "options": {
+     "pack": 1,
+     "temporalNoise": null
+    }
+   }
+  },
+  {
+   "name": "gbuf_nv",
+   "techniqueA": {
+    "id": "none",
+    "options": {
+     "pack": 2,
+     "temporalNoise": null
+    }
+   }
+  },
+  {
+   "name": "ref_cos",
+   "techniqueA": {
+    "id": "rtao",
+    "options": {
+     "mode": 0,
+     "maxSamples": 1024,
+     "raysPerFrame": 32,
+     "alphaTest": 1,
+     "bentWeight": 0,
+     "seed": 0,
+     "temporalNoise": null
+    }
+   }
+  },
+  {
+   "name": "ref_uni",
+   "techniqueA": {
+    "id": "rtao",
+    "options": {
+     "mode": 0,
+     "maxSamples": 1024,
+     "raysPerFrame": 32,
+     "alphaTest": 1,
+     "bentWeight": 1,
+     "seed": 0,
+     "temporalNoise": null
+    }
+   }
+  },
+  {
+   "name": "ref_uni_seed1",
+   "techniqueA": {
+    "id": "rtao",
+    "options": {
+     "mode": 0,
+     "maxSamples": 1024,
+     "raysPerFrame": 32,
+     "alphaTest": 1,
+     "bentWeight": 1,
+     "seed": 1,
+     "temporalNoise": null
+    }
+   }
+  },
+  {
+   "name": "g22u",
+   "techniqueA": {
+    "id": "xegtao",
+    "options": {
+     "quality": 1,
+     "bentWeight": 1,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "g32u",
+   "techniqueA": {
+    "id": "xegtao",
+    "options": {
+     "quality": 1,
+     "bentWeight": 1,
+     "slices": 3,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "g33u",
+   "techniqueA": {
+    "id": "xegtao",
+    "options": {
+     "quality": 2,
+     "bentWeight": 1,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "g63u",
+   "techniqueA": {
+    "id": "xegtao",
+    "options": {
+     "quality": 2,
+     "bentWeight": 1,
+     "slices": 6,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "g93u",
+   "techniqueA": {
+    "id": "xegtao",
+    "options": {
+     "quality": 3,
+     "bentWeight": 1,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "g33u_vt",
+   "techniqueA": {
+    "id": "xegtao",
+    "options": {
+     "quality": 2,
+     "bentWeight": 1,
+     "sliceMode": 1,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "g33c",
+   "techniqueA": {
+    "id": "xegtao",
+    "options": {
+     "quality": 2,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "c8u",
+   "techniqueA": {
+    "id": "cortao",
+    "options": {
+     "samples": 8,
+     "bentWeight": 1,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "c16u",
+   "techniqueA": {
+    "id": "cortao",
+    "options": {
+     "bentWeight": 1,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "c32u",
+   "techniqueA": {
+    "id": "cortao",
+    "options": {
+     "samples": 32,
+     "bentWeight": 1,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "c16c",
+   "techniqueA": {
+    "id": "cortao",
+    "options": {
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "c16cc",
+   "techniqueA": {
+    "id": "cortao",
+    "options": {
+     "bentWeight": 2,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "c16u_cap1",
+   "techniqueA": {
+    "id": "cortao",
+    "options": {
+     "bentWeight": 1,
+     "refCap": 1,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "rt1u_raw",
+   "techniqueA": {
+    "id": "rtao",
+    "options": {
+     "mode": 1,
+     "raysPerFrame": 1,
+     "bentWeight": 1,
+     "spatialPasses": 0,
+     "temporal": 0,
+     "temporalNoise": null
+    }
+   }
+  },
+  {
+   "name": "rt1u",
+   "techniqueA": {
+    "id": "rtao",
+    "options": {
+     "mode": 1,
+     "raysPerFrame": 1,
+     "bentWeight": 1,
+     "spatialPasses": 1,
+     "temporal": 1,
+     "temporalNoise": null
+    }
+   }
+  }
+ ]
+}

@@ -1,0 +1,63 @@
+{
+ "output": "out/bias_report/rays_san_miguel",
+ "outputs": [
+  "visibility",
+  "bentNormal"
+ ],
+ "warmupFrames": 60,
+ "dumpFrames": 32,
+ "metrics": false,
+ "base": "../../presets/san_miguel_base.json",
+ "runs": [
+  {
+   "name": "dining_trees",
+   "camera": {
+    "preset": 2
+   },
+   "reference": {
+    "enabled": false
+   }
+  },
+  {
+   "name": "canopy",
+   "camera": {
+    "preset": 4
+   },
+   "reference": {
+    "enabled": false
+   }
+  },
+  {
+   "name": "grazing_legs",
+   "camera": {
+    "preset": 5
+   },
+   "reference": {
+    "enabled": false
+   }
+  }
+ ],
+ "variants": [
+  {
+   "name": "c16u_r32",
+   "techniqueA": {
+    "id": "cortao",
+    "options": {
+     "bentWeight": 1,
+     "rays": 32,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "c16c_r32",
+   "techniqueA": {
+    "id": "cortao",
+    "options": {
+     "rays": 32,
+     "temporalNoise": 1
+    }
+   }
+  }
+ ]
+}

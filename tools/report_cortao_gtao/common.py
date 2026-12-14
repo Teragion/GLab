@@ -87,7 +87,11 @@ def label(img, text, size=None, bar=None):
     out = Image.new("RGB", (img.size[0], img.size[1] + bar), (24, 24, 24))
     out.paste(img, (0, bar))
     d = ImageDraw.Draw(out)
-    d.text((8, (bar - size) // 2 - 1), text, font=font(size), fill=(240, 240, 240))
+    f, fs = font(size), size
+    while fs > 10 and d.textlength(text, font=f) > img.size[0] - 14:   # long titles: shrink to fit the tile
+        fs -= 1
+        f = font(fs)
+    d.text((8, (bar - fs) // 2 - 1), text, font=f, fill=(240, 240, 240))
     return out
 
 

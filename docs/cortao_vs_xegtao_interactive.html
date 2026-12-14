@@ -60,7 +60,7 @@ XeGTAO：<code>r = R·radiusMultiplier</code>，从 <code>(1−falloffRange)·r<
 </div>
 
 <h2>2. 薄遮挡体：地平线（无限厚）vs 圆形遮挡体位掩码（2D 示意）</h2>
-<p class="note">一个 2D 切面：相机（左上）只能看到深度缓冲里的“正面”。<b>GTAO 类</b>在每侧取最高地平线，地平线以下全部视为被挡（等价于假设遮挡体向相机反方向无限延伸）。
+<p class="note">一个 2D 切面：相机（左上）只能看到深度缓冲里的“正面”。<b>GTAO 类</b>以视线方向为界分成屏幕两侧，每侧取离视线最近的遮挡方向作为地平线；两条地平线之间（包含视线）视为可见，地平线以外全部视为被挡（等价于假设遮挡体向相机反方向无限延伸）。
 <b>CORTAO 类</b>把半径内的每个深度采样当作一个圆形遮挡体（大小 ∝ 采样覆盖的面积），只把落在其角大小内的光线置位，再数被挡光线。
 <b>真值</b>对真实几何做射线求交（半径 R 内硬截断，余弦加权）。拖动滑块看漂浮薄板（桌面、手臂、横梁）下方的差别。这是示意模型：不含 XeGTAO 的衰减/降噪，也不含 CORTAO 的 LUT、法线偏移与背面启发式。</p>
 <div class="card">
@@ -75,7 +75,7 @@ XeGTAO：<code>r = R·radiusMultiplier</code>，从 <code>(1−falloffRange)·r<
   <canvas id="toy" height="440"></canvas>
   <div class="legend">
     <span><i style="background:var(--gt)"></i>真值可见方向</span>
-    <span><i style="background:var(--xe)"></i>GTAO 地平线</span>
+    <span><i style="background:var(--xe)"></i>GTAO 地平线（虚线为视线方向）</span>
     <span><i style="background:var(--co)"></i>CORTAO 遮挡圆 / 被挡光线</span>
     <span><i style="background:#bbb"></i>深度采样点</span>
   </div>
@@ -94,7 +94,10 @@ XeGTAO：<code>r = R·radiusMultiplier</code>，从 <code>(1−falloffRange)·r<
 const $ = id => document.getElementById(id);
 function setupCanvas(c) {
   const dpr = window.devicePixelRatio || 1;
-  const w = c.clientWidth, h = +c.getAttribute('height');
+  // Keep the CSS height in data-h: assigning c.height below overwrites the height attribute, so reading it back on
+  // every redraw multiplied the canvas height by devicePixelRatio each time (only visible when dpr != 1).
+  if (!c.dataset.h) c.dataset.h = c.getAttribute('height');
+  const w = c.clientWidth, h = +c.dataset.h;
   c.width = w * dpr; c.height = h * dpr; c.style.height = h + 'px';
   const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
   return [g, w, h];
@@ -201,13 +204,17 @@ function toy() {
     vT += v * Math.cos(th) * (Math.PI / K) / 2;
   }
 
-  // GTAO-like: horizon per side from depth samples within R (no falloff); V = (sin(t2) - sin(t1)) / 2
-  let hL = -Math.PI / 2, hR = Math.PI / 2; // theta of horizon (from normal), start at the tangent plane
+  // GTAO-like: the two sides are the two screen directions, i.e. they are split by the view vector (not by the
+  // normal). On each side the horizon is the sample direction closest to the view vector; the arc between the two
+  // horizons (it always contains the view vector) is visible, everything beyond a horizon counts as occluded.
+  // Horizons start at the tangent plane; samples within R only, no falloff. V = (sin(t2) - sin(t1)) / 2.
+  const thV = Math.atan2(cam.x - P.x, cam.y - P.y);   // view vector, angle from the normal
+  let hL = -Math.PI / 2, hR = Math.PI / 2;            // horizon angles from the normal: hL <= thV <= hR
   for (const s of samples) {
     const dx = s.x - P.x, dy = s.y - P.y, l = Math.hypot(dx, dy);
     if (l > R || l < 1e-3 || dy <= 0) continue;
     const th = Math.atan2(dx, dy);
-    if (th < 0) hL = Math.max(hL, th); else hR = Math.min(hR, th);
+    if (th < thV) hL = Math.max(hL, th); else hR = Math.min(hR, th);
   }
   const vG = (Math.sin(hR) - Math.sin(hL)) / 2;
 
@@ -248,7 +255,9 @@ function toy() {
   // truth fan
   for (let i = 0; i < K; i += 6) { if (!truthVis[i]) continue; const th = -Math.PI / 2 + Math.PI * (i + 0.5) / K;
     g.strokeStyle = 'rgba(46,139,87,0.35)'; line(g, [[X(P.x), Y(0)], [X(P.x + Math.sin(th) * R * 0.92), Y(Math.cos(th) * R * 0.92)]]); }
-  // horizons
+  // view vector (splits the two horizon sides) and horizons
+  g.strokeStyle = css('--xe'); g.setLineDash([3, 4]);
+  line(g, [[X(P.x), Y(0)], [X(P.x + Math.sin(thV) * R * 1.08), Y(Math.cos(thV) * R * 1.08)]]); g.setLineDash([]);
   g.lineWidth = 2.5; g.strokeStyle = css('--xe');
   for (const th of [hL, hR]) line(g, [[X(P.x), Y(0)], [X(P.x + Math.sin(th) * R * 1.08), Y(Math.cos(th) * R * 1.08)]]);
   g.lineWidth = 1;

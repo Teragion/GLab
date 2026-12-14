@@ -11,7 +11,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import (DOC_IMG, read_metrics, image_of, load_v, load_rgb, to_img, diverging, crop, label, grid, fit,  # noqa: E402
                     save, box_blur)
-import svgchart as sc  # noqa: E402
+import mplchart as mc  # noqa: E402
 
 DIFF_RANGE = 0.25
 
@@ -37,12 +37,12 @@ def fig_accuracy(scene, view, name):
     xe, co = m[f"{view}_xegtao"], m[f"{view}_cortao"]
     W = 600
     tiles = [
-        vis_tile(ref, W, "RTAO 参考（256 spp）"),
-        vis_tile(xe, W, f"XeGTAO 默认   MAE {xe['v_mae']:.3f}  bias {xe['v_bias']:+.3f}"),
-        vis_tile(co, W, f"CORTAO 默认   MAE {co['v_mae']:.3f}  bias {co['v_bias']:+.3f}"),
-        label(fit(load_rgb(image_of(xe, "lit")), W), "最终光照（XeGTAO）"),
-        diff_tile(xe, ref, W, "XeGTAO − 参考（蓝 = 过暗，红 = 过亮，±0.25）"),
-        diff_tile(co, ref, W, "CORTAO − 参考"),
+        vis_tile(ref, W, "RTAO reference (256 spp)"),
+        vis_tile(xe, W, f"XeGTAO default   MAE {xe['v_mae']:.3f}  bias {xe['v_bias']:+.3f}"),
+        vis_tile(co, W, f"CORTAO default   MAE {co['v_mae']:.3f}  bias {co['v_bias']:+.3f}"),
+        label(fit(load_rgb(image_of(xe, "lit")), W), "Final lighting (XeGTAO)"),
+        diff_tile(xe, ref, W, "XeGTAO − reference (blue = too dark, red = too bright, ±0.25)"),
+        diff_tile(co, ref, W, "CORTAO − reference"),
     ]
     save(grid(tiles, 3), name)
 
@@ -55,12 +55,12 @@ def box43(x0, y0, wf):
 
 CROPS = [
     # (scene, view, box, caption)
-    ("san_miguel", "grazing_legs", box43(0.52, 0.42, 0.43), "San Miguel 椅腿（掠射）"),
-    ("bistro", "dining_room", box43(0.0, 0.50, 0.37), "Bistro 餐厅椅子"),
-    ("sponza", "side_arcade", box43(0.0, 0.50, 0.37), "Sponza 帘子与地面折线"),
-    ("bistro", "bar_counter", box43(0.0, 0.52, 0.36), "Bistro 吧台（近景）"),
-    ("sponza", "lion", box43(0.0, 0.10, 0.30), "Sponza 屏幕左缘立柱"),
-    ("san_miguel", "canopy", box43(0.35, 0.30, 0.30), "San Miguel 树冠（alpha 叶片）"),
+    ("san_miguel", "grazing_legs", box43(0.52, 0.42, 0.43), "San Miguel chair legs (grazing)"),
+    ("bistro", "dining_room", box43(0.0, 0.50, 0.37), "Bistro dining room chairs"),
+    ("sponza", "side_arcade", box43(0.0, 0.50, 0.37), "Sponza curtain and floor crease"),
+    ("bistro", "bar_counter", box43(0.0, 0.52, 0.36), "Bistro bar counter (close-up)"),
+    ("sponza", "lion", box43(0.0, 0.10, 0.30), "Sponza column at the left screen edge"),
+    ("san_miguel", "canopy", box43(0.35, 0.30, 0.30), "San Miguel canopy (alpha leaves)"),
 ]
 
 
@@ -70,10 +70,10 @@ def fig_crops():
     for scene, view, box, cap in CROPS:
         m = read_metrics("accuracy_" + scene)
         ref = m[f"{view}_rtao_ref"]
-        rows.append(vis_tile(ref, W, cap + "：RTAO", box))
+        rows.append(vis_tile(ref, W, cap + ": RTAO", box))
         for t, lab in (("xegtao", "XeGTAO"), ("cortao", "CORTAO"), ("cortao_refcap", "CORTAO refCap")):
             rows.append(vis_tile(m[f"{view}_{t}"], W, lab, box))
-        for t, lab in (("xegtao", "XeGTAO − 参考"), ("cortao", "CORTAO − 参考")):
+        for t, lab in (("xegtao", "XeGTAO − reference"), ("cortao", "CORTAO − reference")):
             rows.append(diff_tile(m[f"{view}_{t}"], ref, W, lab, box))
     # two figures to keep each readable
     save(grid(rows[:18], 6), "crops_a.jpg")
@@ -84,9 +84,9 @@ def fig_analytic():
     m = read_metrics("accuracy_analytic")
     W = 320
     tiles = []
-    for view, cap in (("bowl90", "半球碗 V=0.5"), ("sphere", "地面上的球"), ("disk", "悬浮薄圆盘"), ("groove60", "60° V 形槽")):
+    for view, cap in (("bowl90", "Hemispherical bowl V=0.5"), ("sphere", "Sphere on the floor"), ("disk", "Floating thin disk"), ("groove60", "60° V-groove")):
         ref = m[f"{view}_rtao_ref"]
-        tiles.append(vis_tile(ref, W, cap + "：参考"))
+        tiles.append(vis_tile(ref, W, cap + ": reference"))
         for t, lab in (("xegtao", "XeGTAO"), ("xegtao_gt", "XeGTAO GT"), ("cortao", "CORTAO"), ("cortao_refcap", "CORTAO refCap")):
             r = m[f"{view}_{t}"]
             tiles.append(vis_tile(r, W, f"{lab}  MAE {r['v_mae']:.3f}"))
@@ -105,18 +105,18 @@ def sweep_row(scene, view, variants, box, W=360):
 def fig_sweeps():
     box = (0.02, 0.55, 0.40, 0.98)
     t = []
-    t += sweep_row("bistro", "dining_room", [("co_s4", "CORTAO 4 采样"), ("co_s8", "8 采样"), ("co_default", "16 采样（默认）"), ("co_s32", "32 采样")], box)
-    t += sweep_row("bistro", "dining_room", [("co_filt0", "filter 关"), ("co_filt1", "filter small"), ("co_default", "filter large（默认）"), ("co_st", "+ 共享时空滤波")], box)
-    t += sweep_row("bistro", "dining_room", [("xe_q0", "XeGTAO Low"), ("xe_q1", "Medium"), ("xe_default", "High（默认）"), ("xe_q3", "Ultra")], box)
-    t += sweep_row("bistro", "dining_room", [("xe_dn0", "denoise 0"), ("xe_default", "denoise 1（默认）"), ("xe_dn3", "denoise 3"), ("xe_gt", "GT 预设")], box)
+    t += sweep_row("bistro", "dining_room", [("co_s4", "CORTAO 4 samples"), ("co_s8", "8 samples"), ("co_default", "16 samples (default)"), ("co_s32", "32 samples")], box)
+    t += sweep_row("bistro", "dining_room", [("co_filt0", "filter off"), ("co_filt1", "filter small"), ("co_default", "filter large (default)"), ("co_st", "+ spatiotemporal filter")], box)
+    t += sweep_row("bistro", "dining_room", [("xe_q0", "XeGTAO Low"), ("xe_q1", "Medium"), ("xe_default", "High (default)"), ("xe_q3", "Ultra")], box)
+    t += sweep_row("bistro", "dining_room", [("xe_dn0", "denoise 0"), ("xe_default", "denoise 1 (default)"), ("xe_dn3", "denoise 3"), ("xe_gt", "GT preset")], box)
     save(grid(t, 4), "sweep_quality.jpg")
 
     box = (0.52, 0.42, 1.0, 1.0)
     t = sweep_row("san_miguel", "grazing_legs", [
-        ("co_cap01", "CORTAO cap 0.1"), ("co_default", "cap 0.2（默认）"), ("co_cap05", "cap 0.5"),
-        ("co_refcap", "refCap 1.0"), ("co_screenonly", "仅屏幕半径（上游）")], box, W=340)
+        ("co_cap01", "CORTAO cap 0.1"), ("co_default", "cap 0.2 (default)"), ("co_cap05", "cap 0.5"),
+        ("co_refcap", "refCap 1.0"), ("co_screenonly", "screen radius only")], box, W=340)
     t += sweep_row("san_miguel", "grazing_legs", [
-        ("xe_default", "XeGTAO 默认"), ("xe_gt", "GT 预设"), ("xe_thin07", "thinOccluder 0.7"),
+        ("xe_default", "XeGTAO default"), ("xe_gt", "GT preset"), ("xe_thin07", "thinOccluder 0.7"),
         ("xe_fr01", "falloff 0.1"), ("xe_slice_jac", "slice + Jacobian")], box, W=340)
     save(grid(t, 5), "sweep_radius_heuristics.jpg")
 
@@ -137,13 +137,14 @@ def sweep_data():
 
 
 COST_LABELS = {
-    "xe_q0": "Low", "xe_q1": "Medium", "xe_default": "High（默认）", "xe_q3": "Ultra", "xe_dn0": "denoise 0",
+    "xe_q0": "Low", "xe_q1": "Medium", "xe_default": "High (default)", "xe_q3": "Ultra", "xe_dn0": "denoise 0",
     "xe_dn3": "denoise 3", "xe_gt": "GT", "xe_fp32": "fp32",
-    "co_s4": "4 采样", "co_s8": "8", "co_default": "16（默认）", "co_s32": "32", "co_s8r8": "8×8 光线",
-    "co_filt0": "filter 关", "co_st": "+st", "co_nolut": "无 LUT", "co_mip_m8": "mipBias −8", "co_refcap": "refCap",
+    "co_s4": "4 samples", "co_s8": "8", "co_default": "16 (default)", "co_s32": "32", "co_s8r8": "8×8 rays",
+    "co_filt0": "filter off", "co_st": "+st", "co_nolut": "no LUT", "co_mip_m8": "mipBias −8", "co_refcap": "refCap",
 }
-LABEL_OFFSET = {"xe_dn0": (6, 14), "xe_gt": (6, -8), "co_filt0": (8, 4), "xe_dn3": (6, 16), "co_st": (-8, -8), "co_s8r8": (6, 14), "co_refcap": (6, 14),
-                "xe_fp32": (-8, 14), "co_nolut": (6, -8), "co_s8": (6, -8), "co_default": (8, -10), "xe_default": (-8, -10)}
+# label offsets in points (x, y); negative x = right-aligned to the left of the point
+LABEL_OFFSET = {"xe_dn0": (6, -11), "xe_gt": (6, 5), "co_filt0": (7, -3), "xe_dn3": (6, -12), "co_st": (-6, 5), "co_s8r8": (6, -11),
+                "co_refcap": (6, -11), "xe_fp32": (-6, -11), "co_nolut": (6, 5), "co_s8": (6, 5), "co_default": (7, 6), "xe_default": (-6, 6)}
 
 
 def chart_cost_quality(data):
@@ -153,26 +154,36 @@ def chart_cost_quality(data):
         if k.endswith(("_bft_m1", "_mip0")):     # pathological settings, off scale
             continue
         pts.append((k, statistics.median(r["gpu_ms"] for _, r in rs), float(np.mean([r["v_mae"] for r in real]))))
-    s = sc.Svg(760, 460, "成本 vs 误差：选项扫参（1920×1080，RTX 5090；MAE 为 9 个真实场景视角的平均）")
-    ax = sc.Axes(s, 80, 60, 730, 390, (0.05, 0.34), (0.055, 0.11), "AO GPU 时间（ms，各视角中位数）", "单帧 MAE vs RTAO",
-                 yfmt="{:.3f}", xfmt="{:.2f}")
+    fig, ax = mc.figure(8.0, 4.9)
+    mc.title(ax, "Cost vs. error: option sweep",
+             "1920×1080, RTX 5090; single-frame MAE = mean of 9 real-scene views; lower left is better")
+    for tech, col, name in (("xe", mc.BLUE, "XeGTAO variants"), ("co", mc.ORANGE, "CORTAO variants")):
+        small = [(x, y) for k, x, y in pts if k.startswith(tech) and k not in COST_LABELS]
+        big = [(x, y) for k, x, y in pts if k.startswith(tech) and k in COST_LABELS]
+        mc.points(ax, *zip(*small), col, size=5.5, alpha=0.75)
+        mc.points(ax, *zip(*big), col, size=8, label=name)
     for k, x, y in pts:
-        col = sc.C_XE if k.startswith("xe") else sc.C_CO
-        big = k in COST_LABELS
-        s.circle(ax.X(x), ax.Y(y), 5 if big else 3.5, col, tip=f"{k}: {x:.3f} ms, MAE {y:.4f}")
-        if big:
-            dx, dy = LABEL_OFFSET.get(k, (8, 4))
-            s.text(ax.X(x) + dx, ax.Y(y) + dy, COST_LABELS[k], size=11, anchor="end" if dx < 0 else "start")
-    s.legend(90, 440, [("XeGTAO 变体", sc.C_XE), ("CORTAO 变体", sc.C_CO)])
-    s.text(730, 440, "小点 = 未标注的单项启发式变体；越靠左下越好", size=11, fill=sc.TEXT2, anchor="end")
-    s.save(os.path.join(DOC_IMG, "chart_cost_quality.svg"))
+        if k in COST_LABELS:
+            dx, dy = LABEL_OFFSET.get(k, (7, -3))
+            ax.annotate(COST_LABELS[k], (x, y), xytext=(dx, dy), textcoords="offset points", ha="right" if dx < 0 else "left", fontsize=9)
+    ax.set_xlim(0.05, 0.34)
+    ax.set_ylim(0.055, 0.11)
+    ax.set_xlabel("AO GPU time (ms, median over views)")
+    ax.set_ylabel("Single-frame MAE vs. RTAO")
+    ax.xaxis.set_major_formatter("{x:.2f}")
+    ax.yaxis.set_major_formatter("{x:.2f}")
+    ax.grid(True, axis="x", color="#f0f0f0")
+    ax.legend(loc="upper right", ncols=2)
+    ax.annotate("small dots = single-heuristic variants without a label", (1, 0), xycoords="axes fraction", xytext=(0, 6),
+                textcoords="offset points", ha="right", fontsize=8.5, color=mc.TEXT2)
+    mc.save(fig, os.path.join(DOC_IMG, "chart_cost_quality.svg"))
 
 
 BANDS = [(0, 16), (16, 48), (48, 96), (96, 192), (192, 10000)]
 
 
 def chart_edge():
-    techs = [("xegtao", "XeGTAO", sc.C_XE), ("cortao", "CORTAO", sc.C_CO), ("cortao_refcap", "CORTAO refCap", sc.C_C3)]
+    techs = [("xegtao", "XeGTAO", mc.BLUE), ("cortao", "CORTAO", mc.ORANGE), ("cortao_refcap", "CORTAO refCap", mc.AQUA)]
     acc = {t: [[0.0, 0] for _ in BANDS] for t, _, _ in techs}
     dist = None
     for scene in ("sponza", "bistro", "san_miguel"):
@@ -193,21 +204,22 @@ def chart_edge():
                     msk = valid & (dist >= a) & (dist < b)
                     acc[t][i][0] += float(d[msk].sum())
                     acc[t][i][1] += int(msk.sum())
-    s = sc.Svg(640, 380, "屏幕边缘：平均偏差（测试 − 参考）随到最近屏幕边的距离")
-    labels = ["0–16", "16–48", "48–96", "96–192", ">192"]
-    ax = sc.Axes(s, 80, 60, 610, 300, (-0.5, 4.5), (0.0, 0.07), "到屏幕边缘的距离（px）", "平均偏差 V（正 = 偏亮）",
-                 yfmt="{:.2f}", xticks=[])
-    for i, lab in enumerate(labels):
-        s.text(ax.X(i), 316, lab, fill=sc.TEXT2, anchor="middle", size=11)
-    bw = 0.25
+    labels = ["0–16", "16–48", "48–96", "96–192", "> 192"]
+    fig, ax = mc.figure(6.8, 3.9)
+    mc.title(ax, "Screen edges: mean visibility bias vs. distance to the nearest screen edge",
+             "18 real-scene views, single frame; test − reference (> 0 = too bright)")
+    x = np.arange(len(BANDS))
+    width = 0.26
     for j, (t, lab, col) in enumerate(techs):
-        for i in range(len(BANDS)):
-            val = acc[t][i][0] / acc[t][i][1]
-            x0 = ax.X(i - 1.5 * bw + j * bw) + 1
-            x1 = ax.X(i - 0.5 * bw + j * bw) - 1
-            s.rect(x0, ax.Y(val), x1 - x0, ax.Y(0) - ax.Y(val), col, tip=f"{lab} {labels[i]} px: {val:+.4f}", rx=2)
-    s.legend(90, 360, [(lab, col) for _, lab, col in techs])
-    s.save(os.path.join(DOC_IMG, "chart_edge_bias.svg"))
+        mc.bars(ax, x + (j - 1) * width, [a / n for a, n in acc[t]], width, col, lab, fmt="{:.3f}", fontsize=7.5)
+    ax.set_ylim(0, 0.075)
+    ax.set_yticks(np.arange(4) * 0.02)
+    ax.yaxis.set_major_formatter("{x:+.2f}")
+    ax.set_ylabel("Mean visibility bias")
+    ax.set_xticks(x, labels)
+    ax.set_xlabel("Distance to the screen edge (px)")
+    ax.legend(ncols=3, loc="upper right")
+    mc.save(fig, os.path.join(DOC_IMG, "chart_edge_bias.svg"))
     return acc
 
 

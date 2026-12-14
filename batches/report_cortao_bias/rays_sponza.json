@@ -1,0 +1,58 @@
+{
+ "output": "out/bias_report/rays_sponza",
+ "outputs": [
+  "visibility",
+  "bentNormal"
+ ],
+ "warmupFrames": 60,
+ "dumpFrames": 32,
+ "metrics": false,
+ "base": "../../presets/sponza_overview.json",
+ "runs": [
+  {
+   "name": "side_arcade",
+   "camera": {
+    "position": null,
+    "target": null,
+    "preset": 4
+   },
+   "reference": {
+    "enabled": false
+   }
+  },
+  {
+   "name": "grazing_floor",
+   "camera": {
+    "position": null,
+    "target": null,
+    "preset": 6
+   },
+   "reference": {
+    "enabled": false
+   }
+  }
+ ],
+ "variants": [
+  {
+   "name": "c16u_r32",
+   "techniqueA": {
+    "id": "cortao",
+    "options": {
+     "bentWeight": 1,
+     "rays": 32,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "c16c_r32",
+   "techniqueA": {
+    "id": "cortao",
+    "options": {
+     "rays": 32,
+     "temporalNoise": 1
+    }
+   }
+  }
+ ]
+}

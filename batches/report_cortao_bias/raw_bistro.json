@@ -1,0 +1,92 @@
+{
+ "output": "out/bias_report/raw_bistro",
+ "outputs": [
+  "visibility",
+  "bentNormal"
+ ],
+ "warmupFrames": 60,
+ "dumpFrames": 32,
+ "metrics": false,
+ "base": "../../presets/bistro_base.json",
+ "runs": [
+  {
+   "name": "dining_room",
+   "camera": {
+    "preset": 4
+   },
+   "reference": {
+    "enabled": false
+   }
+  }
+ ],
+ "variants": [
+  {
+   "name": "g33u_dn0",
+   "techniqueA": {
+    "id": "xegtao",
+    "options": {
+     "quality": 2,
+     "bentWeight": 1,
+     "denoisePasses": 0,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "g33c_dn0",
+   "techniqueA": {
+    "id": "xegtao",
+    "options": {
+     "quality": 2,
+     "denoisePasses": 0,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "c16u_nofilter",
+   "techniqueA": {
+    "id": "cortao",
+    "options": {
+     "bentWeight": 1,
+     "filter": 0,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "c16c_nofilter",
+   "techniqueA": {
+    "id": "cortao",
+    "options": {
+     "filter": 0,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "c32u_nofilter",
+   "techniqueA": {
+    "id": "cortao",
+    "options": {
+     "samples": 32,
+     "bentWeight": 1,
+     "filter": 0,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "c16u_r32_nofilter",
+   "techniqueA": {
+    "id": "cortao",
+    "options": {
+     "bentWeight": 1,
+     "rays": 32,
+     "filter": 0,
+     "temporalNoise": 1
+    }
+   }
+  }
+ ]
+}

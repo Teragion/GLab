@@ -12,12 +12,12 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import (OUT, DOC_IMG, load_v, load_lum, load_rgb, to_img, diverging, heat, crop, label, grid, fit, save,  # noqa: E402
                     box_blur)
-import svgchart as sc  # noqa: E402
+import mplchart as mc  # noqa: E402
 
 DYN = os.path.join(OUT, "dyn")
-NAMES = {"none": "无 AO", "xegtao": "XeGTAO", "cortao": "CORTAO", "cortao_st": "CORTAO + 共享时空滤波",
-         "cortao_filt0": "CORTAO filter 关", "xegtao_dn0": "XeGTAO denoise 0", "xegtao_dn3": "XeGTAO denoise 3",
-         "cortao_filt1": "CORTAO filter small", "cortao_s8r8": "CORTAO 8 采样 × 8 光线"}
+NAMES = {"none": "No AO", "xegtao": "XeGTAO", "cortao": "CORTAO", "cortao_st": "CORTAO + spatiotemporal filter",
+         "cortao_filt0": "CORTAO filter off", "xegtao_dn0": "XeGTAO denoise 0", "xegtao_dn3": "XeGTAO denoise 3",
+         "cortao_filt1": "CORTAO filter small", "cortao_s8r8": "CORTAO 8 samples × 8 rays"}
 
 
 def roi_slice(a, box):
@@ -59,9 +59,9 @@ def robot():
     for name in ["xegtao", "cortao", "cortao_st"]:
         mv = load_v(f"{D}/{name}_vis_move_004.png")
         fr = load_v(f"{D}/{name}_vis_frozen_004.png")
-        tiles.append(label(fit(crop(to_img(mv), ROBOT_CROP), W), f"{NAMES[name]}：运动中"))
-        tiles.append(label(fit(crop(to_img(fr), ROBOT_CROP), W), "同一姿态冻结（历史收敛）"))
-        tiles.append(label(fit(crop(diverging(box_blur(mv - fr, 1), 0.25), ROBOT_CROP), W), "运动 − 冻结（AO 缓冲）"))
+        tiles.append(label(fit(crop(to_img(mv), ROBOT_CROP), W), f"{NAMES[name]}: moving"))
+        tiles.append(label(fit(crop(to_img(fr), ROBOT_CROP), W), "Same pose frozen (converged history)"))
+        tiles.append(label(fit(crop(diverging(box_blur(mv - fr, 1), 0.25), ROBOT_CROP), W), "Moving − frozen (AO buffer)"))
     save(grid(tiles, 3), "robot_ao_buffer.jpg")
 
     tiles = []
@@ -69,8 +69,8 @@ def robot():
         mv = load_rgb(f"{D}/{name}_lit_move_004.png")
         mvl = load_lum(f"{D}/{name}_lit_move_004.png")
         frl = load_lum(f"{D}/{name}_lit_frozen_004.png")
-        tiles.append(label(fit(crop(mv, ROBOT_CROP), W), f"{NAMES[name]}：最终画面（TAA）"))
-        tiles.append(label(fit(crop(heat(np.abs(box_blur(mvl - frl, 1)), 0.08), ROBOT_CROP), W), "|运动 − 冻结|（亮度，0–0.08）"))
+        tiles.append(label(fit(crop(mv, ROBOT_CROP), W), f"{NAMES[name]}: final image (TAA)"))
+        tiles.append(label(fit(crop(heat(np.abs(box_blur(mvl - frl, 1)), 0.08), ROBOT_CROP), W), "|moving − frozen| (luminance, 0–0.08)"))
     save(grid(tiles, 4), "robot_lit.jpg")
     return res
 
@@ -88,8 +88,8 @@ def strafe():
     for name in ["xegtao", "cortao", "cortao_st"]:
         mv = load_v(f"{D}/{name}_vis_move_004.png")
         fr = load_v(f"{D}/{name}_vis_frozen_004.png")
-        tiles.append(label(fit(crop(to_img(mv), box), W), f"{NAMES[name]}：平移中"))
-        tiles.append(label(fit(crop(diverging(box_blur(mv - fr, 1), 0.25), box), W), "平移 − 静止"))
+        tiles.append(label(fit(crop(to_img(mv), box), W), f"{NAMES[name]}: strafing"))
+        tiles.append(label(fit(crop(diverging(box_blur(mv - fr, 1), 0.25), box), W), "Strafing − static"))
     save(grid(tiles, 2), "strafe_ao_buffer.jpg")
     return res
 
@@ -100,7 +100,7 @@ SPHERE_DIST = 1.3231  # |(0.35, 0.95, 0.85)|
 
 def distance():
     D = os.path.join(DYN, "distance")
-    techs = [("xegtao", "XeGTAO", sc.C_XE), ("cortao", "CORTAO", sc.C_CO), ("cortao_refcap", "CORTAO refCap", sc.C_C3)]
+    techs = [("xegtao", "XeGTAO", mc.BLUE), ("cortao", "CORTAO", mc.ORANGE), ("cortao_refcap", "CORTAO refCap", mc.AQUA)]
     print("\n## Distance: analytic sphere on the floor, single frame vs progressive RTAO\n")
     print("occlusion ratio = sum(1 - V_test) / sum(1 - V_ref) over non-sky pixels (1 = all reference occlusion reproduced)\n")
     print("| distance (m) | " + " | ".join(f"{t} ratio / MAE" for t, _, _ in techs) + " | xegtao_gt ratio / MAE |")
@@ -121,26 +121,31 @@ def distance():
                 series[t].append((s * SPHERE_DIST, ratio, mae))
         print(f"| {s * SPHERE_DIST:.2f} | " + " | ".join(cells) + " |")
     for s in (0.35, 0.75, 1.5, 3.0):
-        row = [label(fit(load_rgb(f"{D}/s{s:.2f}_rtao_ref.png"), 300), f"{s * SPHERE_DIST:.2f} m：RTAO")]
+        row = [label(fit(load_rgb(f"{D}/s{s:.2f}_rtao_ref.png"), 300), f"{s * SPHERE_DIST:.2f} m: RTAO")]
         for t, lab, _ in techs:
             row.append(label(fit(load_rgb(f"{D}/s{s:.2f}_{t}.png"), 300), lab))
         tiles += row
     save(grid(tiles, 4), "distance_sphere.jpg")
 
-    svg = sc.Svg(640, 380, "相机距离 vs 复现的遮蔽量：地面上的球（R = 0.5 m，单帧）")
-    ax = sc.Axes(svg, 80, 60, 610, 300, (0.4, 4.2), (0.0, 1.4), "相机到球-地面接触点的距离（m，对数）", "Σ(1−V) / Σ(1−V参考)",
-                 logx=True, yfmt="{:.1f}", xticks=[0.5, 1, 2, 4])
-    svg.line(80, ax.Y(1), 610, ax.Y(1), stroke="#9e9e9e", dash="5 4")
-    for t, lab, col in techs:
-        pts = [(ax.X(x), ax.Y(b)) for x, b, _ in series[t]]
-        svg.polyline(pts, col, 2)
-        for (x, b, m), (px, py) in zip(series[t], pts):
-            svg.circle(px, py, 4.5, col, tip=f"{lab} {x:.2f} m: occlusion ratio {b:.2f}, MAE {m:.3f}")
+    fig, ax = mc.figure(6.8, 3.9)
+    mc.title(ax, "Camera distance vs. reproduced occlusion", "Sphere on the floor, R = 0.5 m, single frame; 1 = all reference occlusion")
+    ax.axhline(1, color="#9e9e9e", lw=1, ls=(0, (4, 3)), zorder=2)
     zfull = 0.5 / 0.2247
-    svg.line(ax.X(zfull), 60, ax.X(zfull), 300, stroke=sc.C_CO, dash="4 4")
-    svg.text(ax.X(zfull) - 4, 290, "CORTAO 0.2 cap 达到 R（z≈2.2 m）", size=11, fill=sc.TEXT2, anchor="end")
-    svg.legend(90, 360, [(lab, col) for _, lab, col in techs])
-    svg.save(os.path.join(DOC_IMG, "chart_distance.svg"))
+    ax.axvline(zfull, color=mc.ORANGE, lw=1, ls=(0, (3, 3)), zorder=2)
+    ax.annotate("CORTAO 0.2 cap reaches R (z ≈ 2.2 m)", (zfull, 0.04), xytext=(-5, 0), textcoords="offset points", ha="right",
+                fontsize=8.5, color=mc.TEXT2)
+    for t, lab, col in techs:
+        mc.line(ax, [x for x, _, _ in series[t]], [b for _, b, _ in series[t]], col, lab)
+    ax.set_xscale("log")
+    ax.set_xlim(0.4, 4.3)
+    ax.set_xticks([0.5, 1, 2, 4], ["0.5", "1", "2", "4"])
+    ax.set_xticks([], minor=True)
+    ax.set_ylim(0, 1.5)
+    ax.set_yticks(np.arange(6) * 0.25 + 0.0)
+    ax.set_xlabel("Distance from the camera to the sphere–floor contact (m, log scale)")
+    ax.set_ylabel(r"$\Sigma(1-V)\ /\ \Sigma(1-V_\mathrm{ref})$")
+    ax.legend(loc="center right", bbox_to_anchor=(1.0, 0.42))
+    mc.save(fig, os.path.join(DOC_IMG, "chart_distance.svg"))
 
 
 FLICKER_SCENES = ["sponza", "bistro", "san_miguel"]
@@ -179,10 +184,10 @@ def flicker():
     for name in ["xegtao", "cortao", "cortao_filt0", "cortao_st"]:
         r, std, mean = res[("bistro", name)]
         tiles.append(label(fit(crop(to_img(load_v(sorted(glob.glob(f"{D}/bistro_{name}_vis_0*.png"))[0])), box), W),
-                           f"{NAMES[name]}：单帧"))
+                           f"{NAMES[name]}: single frame"))
     for name in ["xegtao", "cortao", "cortao_filt0", "cortao_st"]:
         r, std, mean = res[("bistro", name)]
-        tiles.append(label(fit(crop(heat(std, 0.15), box), W), f"时间标准差 σ（0–0.15），均值 {r[2]:.3f}"))
+        tiles.append(label(fit(crop(heat(std, 0.15), box), W), f"Temporal σ (0–0.15), mean {r[2]:.3f}"))
     save(grid(tiles, 4), "flicker_sigma.jpg")
     return res
 
@@ -230,21 +235,23 @@ def converged():
         print(f"| {scene} | " + " | ".join(cells) + " |")
 
     # chart: single frame vs converged MAE per scene
-    svg = sc.Svg(640, 380, "单帧 vs 32 帧收敛后的 MAE（各场景 6 个视角平均，时间噪声开）")
-    ax = sc.Axes(svg, 80, 60, 610, 300, (-0.5, 2.5), (0.0, 0.10), "", "MAE vs RTAO", yfmt="{:.2f}", xticks=[])
     labels = {"sponza": "Sponza", "bistro": "Bistro", "san_miguel": "San Miguel"}
-    bars = [("xegtao", 0, "XeGTAO 单帧", "#9cc2ee"), ("xegtao", 2, "XeGTAO 收敛", sc.C_XE),
-            ("cortao", 0, "CORTAO 单帧", "#f9b896"), ("cortao", 2, "CORTAO 收敛", sc.C_CO)]
-    bw = 0.2
-    for i, scene in enumerate(CONV_VIEWS):
-        svg.text(ax.X(i), 318, labels[scene], fill=sc.TEXT2, anchor="middle", size=12)
-        for j, (name, col_i, lab, color) in enumerate(bars):
-            val = float(np.array(per_scene[(scene, name)])[:, col_i].mean())
-            x0 = ax.X(i - 2 * bw + j * bw) + 1
-            x1 = ax.X(i - bw + j * bw) - 1
-            svg.rect(x0, ax.Y(val), x1 - x0, ax.Y(0) - ax.Y(val), color, tip=f"{labels[scene]} {lab}: {val:.4f}", rx=2)
-    svg.legend(70, 360, [(lab, color) for _, _, lab, color in bars])
-    svg.save(os.path.join(DOC_IMG, "chart_converged.svg"))
+    bars = [("xegtao", 0, "XeGTAO single frame", mc.BLUE_LIGHT), ("xegtao", 2, "XeGTAO converged", mc.BLUE),
+            ("cortao", 0, "CORTAO single frame", mc.ORANGE_LIGHT), ("cortao", 2, "CORTAO converged", mc.ORANGE)]
+    fig, ax = mc.figure(6.8, 3.9)
+    mc.title(ax, "Single-frame vs. converged MAE", "Mean of 6 views per scene; converged = 32-frame mean, temporal noise on")
+    x = np.arange(len(CONV_VIEWS))
+    width = 0.2
+    for j, (name, col_i, lab, color) in enumerate(bars):
+        vals = [float(np.array(per_scene[(scene, name)])[:, col_i].mean()) for scene in CONV_VIEWS]
+        mc.bars(ax, x + (j - 1.5) * width, vals, width, color, lab, fmt="{:.3f}", fontsize=7.5)
+    ax.set_ylim(0, 0.118)
+    ax.set_yticks(np.arange(6) * 0.02)
+    ax.yaxis.set_major_formatter("{x:.2f}")
+    ax.set_ylabel("MAE vs. RTAO")
+    ax.set_xticks(x, [labels[s] for s in CONV_VIEWS])
+    ax.legend(ncols=2, loc="upper left")
+    mc.save(fig, os.path.join(DOC_IMG, "chart_converged.svg"))
 
     # figure: converged error maps
     W = 470
@@ -252,11 +259,11 @@ def converged():
     for scene, view, box in (("bistro", "dining_room", (0.0, 0.45, 0.5, 1.0)), ("sponza", "side_arcade", (0.0, 0.45, 0.5, 1.0))):
         m = read_metrics("accuracy_" + scene)
         ref = load_v(image_of(m[f"{view}_rtao_ref"]))
-        tiles.append(label(fit(crop(to_img(ref), box), W), f"{scene} {view}：RTAO"))
+        tiles.append(label(fit(crop(to_img(ref), box), W), f"{scene} {view}: RTAO"))
         for name in ("xegtao", "cortao"):
             tiles.append(label(fit(crop(diverging(means[(scene, view, name)] - ref, 0.25), box), W),
-                               f"{NAMES[name]}：32 帧均值 − 参考"))
-        tiles.append(label(fit(crop(to_img(means[(scene, view, "cortao")]), box), W), "CORTAO 32 帧均值"))
+                               f"{NAMES[name]}: 32-frame mean − reference"))
+        tiles.append(label(fit(crop(to_img(means[(scene, view, "cortao")]), box), W), "CORTAO 32-frame mean"))
     save(grid(tiles, 4), "converged_error.jpg")
 
 

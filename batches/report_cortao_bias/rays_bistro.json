@@ -1,0 +1,63 @@
+{
+ "output": "out/bias_report/rays_bistro",
+ "outputs": [
+  "visibility",
+  "bentNormal"
+ ],
+ "warmupFrames": 60,
+ "dumpFrames": 32,
+ "metrics": false,
+ "base": "../../presets/bistro_base.json",
+ "runs": [
+  {
+   "name": "long_street",
+   "camera": {
+    "preset": 3
+   },
+   "reference": {
+    "enabled": false
+   }
+  },
+  {
+   "name": "dining_room",
+   "camera": {
+    "preset": 4
+   },
+   "reference": {
+    "enabled": false
+   }
+  },
+  {
+   "name": "bar_counter",
+   "camera": {
+    "preset": 5
+   },
+   "reference": {
+    "enabled": false
+   }
+  }
+ ],
+ "variants": [
+  {
+   "name": "c16u_r32",
+   "techniqueA": {
+    "id": "cortao",
+    "options": {
+     "bentWeight": 1,
+     "rays": 32,
+     "temporalNoise": 1
+    }
+   }
+  },
+  {
+   "name": "c16c_r32",
+   "techniqueA": {
+    "id": "cortao",
+    "options": {
+     "rays": 32,
+     "temporalNoise": 1
+    }
+   }
+  }
+ ]
+}
