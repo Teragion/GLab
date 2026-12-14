@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CORTAO 与 GTAO：二维剖面对比</title>
+<meta name="claude:search" content="A 2D cross-section demo that compares two screen-space ambient occlusion methods, GTAO and CORTAO, against a ray-traced reference. Drag the shading point, change the scene, camera tilt, radius and sample counts, and switch temporal averaging on or off to see single-frame noise. It shows a profile view with rays and occluders, three value cards and a visibility curve across the pixel row. 中文界面的环境光遮蔽对比演示。">
+<style>
+:root{
+  --bg:#f7f6f2; --panel:#ffffff; --ink:#1d1c1a; --ink2:#5d5b55; --line:#d9d6cd;
+  --geo:#e4e1d8; --geoline:#8b887f; --seen:#1d1c1a;
+  --gtao:#1f6fb5; --cortao:#c2541b; --ref:#1d1c1a;
+  --open:#2a9d7c; --block:#b3312f;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#1b1a18; --panel:#252422; --ink:#eceae4; --ink2:#a9a69d; --line:#3d3b37;
+    --geo:#34322e; --geoline:#8b887f; --seen:#eceae4;
+    --gtao:#6db3ee; --cortao:#f0935c; --ref:#eceae4;
+    --open:#5fd0ae; --block:#f07b78;
+  }
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:780px;margin:0 auto;padding:16px 14px 40px}
+h1{font-size:20px;font-weight:600;margin:4px 0 4px;line-height:1.3}
+h2{font-size:16px;font-weight:600;margin:22px 0 6px}
+p{margin:6px 0;color:var(--ink2);font-size:14px}
+.seg{display:flex;gap:0;margin:12px 0 8px;border:1px solid var(--line);border-radius:8px;overflow:hidden;width:max-content;max-width:100%}
+.seg button{font:inherit;font-size:14px;padding:8px 18px;border:0;background:var(--panel);color:var(--ink2);cursor:pointer}
+.seg button + button{border-left:1px solid var(--line)}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+canvas{display:block;width:100%;background:var(--panel);border:1px solid var(--line);border-radius:10px;touch-action:pan-y}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;color:var(--ink2);margin:6px 2px}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{display:inline-block;width:18px;height:0;border-top:3px solid var(--ink)}
+.sw.dash{border-top-style:dashed}
+.sw.dot{border-top-style:dotted}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px;min-width:0}
+.card .k{font-size:12.5px;color:var(--ink2)}
+.card .v{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.25}
+.card .d{font-size:12.5px;color:var(--ink2);font-variant-numeric:tabular-nums}
+.card.g .v{color:var(--gtao)} .card.c .v{color:var(--cortao)}
+.ctl{display:grid;grid-template-columns:1fr;gap:10px 18px;margin-top:10px}
+@media (min-width:620px){.ctl{grid-template-columns:1fr 1fr}}
+.ctl label{display:block;font-size:13.5px;color:var(--ink2)}
+.ctl label b{font-weight:500;color:var(--ink);font-variant-numeric:tabular-nums;float:right}
+.ctl input[type=range]{width:100%;margin:2px 0 0;accent-color:var(--ink)}
+.ctl select{width:100%;font:inherit;font-size:14px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);margin-top:2px}
+details{margin-top:18px;font-size:14px;color:var(--ink2)}
+details summary{cursor:pointer;color:var(--ink)}
+details li{margin:4px 0}
+.err{font-size:13.5px;color:var(--ink2);margin:6px 2px;font-variant-numeric:tabular-nums}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0 0 10px}
+.chk{display:inline-flex;align-items:center;gap:7px;font-size:14px;color:var(--ink);cursor:pointer}
+.chk input{width:17px;height:17px;margin:0;accent-color:var(--ink)}
+.btn{font:inherit;font-size:14px;padding:6px 14px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);cursor:pointer}
+.btn:disabled{opacity:.45;cursor:default}
+</style>
+</head>
+<body>
+<main>
+<h1>CORTAO 与 GTAO：二维剖面对比</h1>
+<p>相机从斜上方看一个剖面场景，只有黑色粗线部分进入深度缓冲。拖动画面或滑块移动着色点 P，比较两种算法和真实光线追踪结果的差别。</p>
+
+<div class="seg" role="group" aria-label="显示哪种算法">
+  <button id="mG" aria-pressed="false">GTAO</button>
+  <button id="mC" aria-pressed="true">CORTAO</button>
+</div>
+
+<div class="bar">
+  <label class="chk"><input type="checkbox" id="avg" checked> 时域平均</label>
+  <button id="next" class="btn" type="button" disabled>换一帧</button>
+</div>
+<canvas id="view" aria-label="剖面视图：场景、着色点、采样与遮挡判定"></canvas>
+<div class="legend" id="lgView"></div>
+
+<div class="cards">
+  <div class="card"><div class="k">参考（光线追踪）</div><div class="v" id="vR">–</div><div class="d">可见度</div></div>
+  <div class="card g"><div class="k">GTAO</div><div class="v" id="vG">–</div><div class="d" id="dG">&nbsp;</div></div>
+  <div class="card c"><div class="k">CORTAO</div><div class="v" id="vC">–</div><div class="d" id="dC">&nbsp;</div></div>
+</div>
+
+<div class="ctl">
+  <label>场景
+    <select id="scene">
+      <option value="plank">悬空板（厚度可调）</option>
+      <option value="bars">一排栏杆</option>
+      <option value="wall">墙角</option>
+      <option value="step">台阶</option>
+    </select>
+  </label>
+  <label>着色点位置 <b id="oP"></b><input type="range" id="p" min="0" max="359" step="1" value="200"></label>
+  <label>遮挡物厚度 <b id="oT"></b><input type="range" id="thick" min="0.06" max="1.6" step="0.02" value="0.08"></label>
+  <label>相机倾角 <b id="oA"></b><input type="range" id="tilt" min="-50" max="50" step="1" value="25"></label>
+  <label>AO 半径 <b id="oR"></b><input type="range" id="rad" min="0.6" max="3" step="0.1" value="2"></label>
+  <label>每像素采样数 <b id="oN"></b><input type="range" id="ns" min="2" max="32" step="2" value="8"></label>
+  <label>CORTAO 射线数 <b id="oK"></b><input type="range" id="nk" min="8" max="32" step="8" value="16"></label>
+  <label>CORTAO backfaceBoost <b id="oB"></b><input type="range" id="boost" min="0" max="1" step="0.05" value="0"></label>
+</div>
+
+<h2>整行像素的可见度</h2>
+<p>横轴是屏幕像素，纵轴是可见度（1 为完全不被遮挡）。<span id="plotNote">GTAO 和 CORTAO 的曲线是多帧抖动的平均值，相当于时域滤波收敛后的结果。</span></p>
+<canvas id="plot" aria-label="整行像素的可见度曲线"></canvas>
+<div class="legend">
+  <span><i class="sw" style="border-color:var(--ref)"></i>参考</span>
+  <span><i class="sw dash" style="border-color:var(--gtao)"></i>GTAO</span>
+  <span><i class="sw dot" style="border-color:var(--cortao)"></i>CORTAO</span>
+</div>
+<div class="err" id="err"></div>
+
+<details>
+  <summary>这个演示做了哪些简化</summary>
+  <ul>
+    <li>场景是二维剖面，相机是正交投影。GTAO 在这里只剩一个 slice，可见度按二维的余弦权重计算：(sin h₂ − sin h₁) / 2。</li>
+    <li>CORTAO 的圆盘在二维里退化成线段，张角取“长度 / 距离”。真实实现里是立体角 πρ²，并通过三维查找表一次得到所有射线的遮挡位。</li>
+    <li>CORTAO 的采样分布、按屏幕占比决定圆盘大小、斜率补偿（上限 4）、正面圆盘向内偏移一个半径、背面判定阈值 0.5，都按参考实现 v1.0.3 的主 pass 逻辑移植。没有模拟 mip 链和法线量化。</li>
+    <li>GTAO 没有加距离衰减和薄物体补偿，是论文里的基本形式。</li>
+    <li>参考值是对真实几何（包括相机看不到的部分）做 180 条余弦分布射线的结果，射线长度等于 AO 半径。</li>
+  </ul>
+</details>
+</main>
+
+<script>
+/* ---------- core (DOM-free) ---------- */
+const NPIX = 360, HALF_PI = Math.PI / 2;
+
+function boxSegs(b){
+  const [x0,x1,y0,y1] = b;
+  return [
+    {a:[x0,y1],b:[x1,y1],n:[0,1]},
+    {a:[x0,y0],b:[x1,y0],n:[0,-1]},
+    {a:[x0,y0],b:[x0,y1],n:[-1,0]},
+    {a:[x1,y0],b:[x1,y1],n:[1,0]}
+  ];
+}
+function buildScene(kind, thick){
+  let boxes = [];
+  if(kind === 'plank') boxes = [[4.3,6.3,Math.max(0,1.6-thick),1.6]];
+  else if(kind === 'bars'){ for(let i=0;i<5;i++) boxes.push([3.9+i*0.62,4.06+i*0.62,Math.max(0,1.5-thick),1.5]); }
+  else if(kind === 'wall') boxes = [[6.6,12,0,3.4]];
+  else if(kind === 'step') boxes = [[5.2,12,0,0.9],[7.2,12,0,1.8]];
+  let segs = [{a:[-40,0],b:[50,0],n:[0,1]}];
+  for(const b of boxes) segs = segs.concat(boxSegs(b));
+  return {boxes, segs};
+}
+function trace(segs, ox, oy, dx, dy, tmax){
+  let best = tmax, hit = null;
+  for(const s of segs){
+    const ex = s.b[0]-s.a[0], ey = s.b[1]-s.a[1];
+    const den = dx*ey - dy*ex;
+    if(Math.abs(den) < 1e-12) continue;
+    const ax = s.a[0]-ox, ay = s.a[1]-oy;
+    const t = (ax*ey - ay*ex)/den;
+    const w = (ax*dy - ay*dx)/den;
+    if(t > 1e-6 && t < best && w >= -1e-9 && w <= 1+1e-9){ best = t; hit = s; }
+  }
+  return hit ? {t:best, s:hit} : null;
+}
+function makeCam(tiltDeg){
+  const t = tiltDeg*Math.PI/180;
+  const v = [Math.sin(t), -Math.cos(t)];
+  const w = [-v[0], -v[1]];
+  const u = [Math.cos(t), Math.sin(t)];
+  const s0 = 2*Math.cos(t) - 0.6 + Math.min(0, 3.6*Math.sin(t));
+  const s1 = 10*Math.cos(t) + 0.6 + Math.max(0, 3.6*Math.sin(t));
+  return {v, w, u, s0, ds:(s1-s0)/NPIX};
+}
+function renderDepth(segs, cam){
+  const px = new Float64Array(NPIX), py = new Float64Array(NPIX);
+  const nx = new Float64Array(NPIX), ny = new Float64Array(NPIX);
+  for(let i=0;i<NPIX;i++){
+    const s = cam.s0 + (i+0.5)*cam.ds;
+    const ox = cam.u[0]*s + cam.w[0]*60, oy = cam.u[1]*s + cam.w[1]*60;
+    const h = trace(segs, ox, oy, cam.v[0], cam.v[1], 1e9);
+    px[i] = ox + cam.v[0]*h.t; py[i] = oy + cam.v[1]*h.t;
+    nx[i] = h.s.n[0]; ny[i] = h.s.n[1];
+  }
+  return {px, py, nx, ny};
+}
+function wrap(a){ while(a > Math.PI) a -= 2*Math.PI; while(a < -Math.PI) a += 2*Math.PI; return a; }
+
+const REF_RAYS = 180;
+function aoRef(segs, P, n, R){
+  const an = Math.atan2(n[1], n[0]);
+  const ox = P[0]+n[0]*1e-4, oy = P[1]+n[1]*1e-4;
+  const vis = new Uint8Array(REF_RAYS), ang = new Float64Array(REF_RAYS+1);
+  let open = 0;
+  for(let k=0;k<=REF_RAYS;k++) ang[k] = an + Math.asin(Math.max(-1, Math.min(1, -1 + 2*k/REF_RAYS)));
+  for(let k=0;k<REF_RAYS;k++){
+    const a = an + Math.asin(-1 + 2*(k+0.5)/REF_RAYS);
+    const h = trace(segs, ox, oy, Math.cos(a), Math.sin(a), R);
+    vis[k] = h ? 0 : 1; open += vis[k];
+  }
+  return {ao: open/REF_RAYS, vis, ang};
+}
+
+function aoGTAO(db, cam, i, R, N, rnd, keep){
+  const Px = db.px[i], Py = db.py[i], n = [db.nx[i], db.ny[i]], w = cam.w;
+  const gamma = Math.atan2(w[0]*n[1]-w[1]*n[0], w[0]*n[0]+w[1]*n[1]);
+  let hA = gamma - HALF_PI, hB = gamma + HALF_PI;
+  const M = Math.max(1, N>>1), jit = rnd();
+  const pts = keep ? [] : null;
+  for(let side=-1; side<=1; side+=2){
+    for(let j=0;j<M;j++){
+      const r = Math.pow((j+jit)/M, 2)*R;
+      const off = Math.max(1, Math.round(r/cam.ds));
+      const q = i + side*off;
+      if(q < 0 || q >= NPIX) continue;
+      const dx = db.px[q]-Px, dy = db.py[q]-Py;
+      if(dx*dx+dy*dy >= R*R) { if(pts) pts.push([db.px[q],db.py[q],0]); continue; }
+      const phi = Math.atan2(w[0]*dy-w[1]*dx, w[0]*dx+w[1]*dy);
+      if(phi < 0) hA = Math.max(hA, phi); else hB = Math.min(hB, phi);
+      if(pts) pts.push([db.px[q],db.py[q],1]);
+    }
+  }
+  const ao = Math.max(0, (Math.sin(hB-gamma) - Math.sin(hA-gamma))/2);
+  const aw = Math.atan2(w[1], w[0]);
+  return {ao, a0: aw+hA, a1: aw+hB, pts};
+}
+
+function aoCORTAO(db, cam, i, R, N, K, boost, rnd, keep){
+  const n = [db.nx[i], db.ny[i]], w = cam.w;
+  const bias = cam.ds*1.5;
+  const Px = db.px[i]+n[0]*bias, Py = db.py[i]+n[1]*bias;
+  const an = Math.atan2(n[1], n[0]);
+  const dither = rnd(), xi = rnd();
+  const M = Math.max(1, Math.ceil(N/2)), skew = 1.75, maxSlope = 4;
+  const rayAng = new Float64Array(K), bits = new Uint8Array(K);
+  for(let k=0;k<K;k++) rayAng[k] = an + Math.asin(Math.max(-1, Math.min(1, -1 + 2*(k+xi)/K)));
+  const occ = keep ? [] : null;
+  for(let s=0;s<N;s++){
+    const side = (s&1) ? 1 : -1, j = s>>1;
+    const inner = Math.pow(j/M, skew), outer = Math.pow((j+1)/M, skew);
+    const r = (inner + (outer-inner)*dither)*R;
+    const strip = (outer-inner)*R;
+    const off = Math.max(1, Math.round(r/cam.ds));
+    const q = i + side*off;
+    if(q < 0 || q >= NPIX) continue;
+    const Sx = db.px[q], Sy = db.py[q], sn = [db.nx[q], db.ny[q]];
+    let dx = Sx-Px, dy = Sy-Py;
+    const d2 = dx*dx+dy*dy;
+    if(!(d2 < R*R && dx*n[0]+dy*n[1] > 0)){ if(occ) occ.push({S:[Sx,Sy],cull:1}); continue; }
+    const dist = Math.sqrt(d2);
+    const slope = 1/Math.max(sn[0]*w[0]+sn[1]*w[1], 1/maxSlope);
+    let a = strip*slope/2, cx = Sx, cy = Sy, back = 0;
+    if((sn[0]*dx+sn[1]*dy)/dist < 0.5){ cx = Sx - sn[0]*a; cy = Sy - sn[1]*a; }
+    else { back = 1; a *= 1 + (slope-1)*boost; }
+    const alpha = Math.min(a/dist, HALF_PI);
+    const ad = Math.atan2(cy-Py, cx-Px);
+    for(let k=0;k<K;k++) if(Math.abs(wrap(rayAng[k]-ad)) < alpha) bits[k] = 1;
+    if(occ) occ.push({S:[Sx,Sy],C:[cx,cy],a,alpha,ad,dist:Math.hypot(cx-Px,cy-Py),back,cull:0});
+  }
+  let c = 0; for(let k=0;k<K;k++) c += bits[k];
+  return {ao: 1-c/K, bits, rayAng, occ, P:[Px,Py]};
+}
+
+function rng(seed){ let s = seed>>>0; return function(){ s = (s + 0x6D2B79F5)>>>0; let t = s; t = Math.imul(t ^ (t>>>15), t|1); t ^= t + Math.imul(t ^ (t>>>7), t|61); return ((t ^ (t>>>14))>>>0)/4294967296; }; }
+function meanGTAO(db, cam, i, R, N, frames){ const r = rng(i*7919+1); let a = 0; for(let f=0;f<frames;f++) a += aoGTAO(db,cam,i,R,N,r,false).ao; return a/frames; }
+function meanCORTAO(db, cam, i, R, N, K, boost, frames){ const r = rng(i*104729+3); let a = 0; for(let f=0;f<frames;f++) a += aoCORTAO(db,cam,i,R,N,K,boost,r,false).ao; return a/frames; }
+
+if(typeof module !== 'undefined') module.exports = {buildScene, makeCam, renderDepth, aoRef, aoGTAO, aoCORTAO, meanGTAO, meanCORTAO, rng, NPIX};
+</script>
+
+<script>
+/* ---------- UI ---------- */
+(function(){
+const $ = id => document.getElementById(id);
+const view = $('view'), plot = $('plot');
+const st = {mode:'C', frame:1, avg:true};
+const VX0 = 2, VX1 = 10, VY0 = -0.55, VY1 = 4.25;
+let scene, cam, db, profile = null, profKey = '';
+
+function css(name){ return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+function setup(c, aspect){
+  const w = c.clientWidth, h = Math.round(w*aspect), dpr = window.devicePixelRatio || 1;
+  c.style.height = h + 'px';
+  if(c.width !== Math.round(w*dpr) || c.height !== Math.round(h*dpr)){ c.width = Math.round(w*dpr); c.height = Math.round(h*dpr); }
+  const g = c.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,w,h);
+  return {g, w, h};
+}
+function params(){
+  return {kind:$('scene').value, thick:+$('thick').value, tilt:+$('tilt').value, R:+$('rad').value,
+          N:+$('ns').value, K:+$('nk').value, boost:+$('boost').value, p:+$('p').value};
+}
+function rebuild(){
+  const q = params();
+  scene = buildScene(q.kind, q.thick);
+  cam = makeCam(q.tilt);
+  db = renderDepth(scene.segs, cam);
+}
+function ensureProfile(){
+  const q = params();
+  const key = [q.kind,q.thick,q.tilt,q.R,q.N,q.K,q.boost, st.avg ? 'avg' : 'f'+st.frame].join('|');
+  if(key === profKey) return;
+  profKey = key;
+  const xs = [], r = [], g = [], c = [];
+  let eg = 0, ec = 0, cnt = 0;
+  for(let i=1;i<NPIX-1;i+=2){
+    const P = [db.px[i], db.py[i]];
+    if(P[0] < VX0-0.5 || P[0] > VX1+0.5){ continue; }
+    const ref = aoRef(scene.segs, P, [db.nx[i], db.ny[i]], q.R).ao;
+    const gv = st.avg ? meanGTAO(db, cam, i, q.R, q.N, 12) : aoGTAO(db, cam, i, q.R, q.N, rng(st.frame*977 + i), false).ao;
+    const cv = st.avg ? meanCORTAO(db, cam, i, q.R, q.N, q.K, q.boost, 16) : aoCORTAO(db, cam, i, q.R, q.N, q.K, q.boost, rng(st.frame*977 + i), false).ao;
+    xs.push(i); r.push(ref); g.push(gv); c.push(cv);
+    eg += Math.abs(gv-ref); ec += Math.abs(cv-ref); cnt++;
+  }
+  profile = {xs, r, g, c, eg:eg/cnt, ec:ec/cnt};
+}
+
+function drawView(){
+  const q = params();
+  const {g, w, h} = setup(view, (VY1-VY0)/(VX1-VX0));
+  const sc = w/(VX1-VX0);
+  const X = x => (x-VX0)*sc, Y = y => (VY1-y)*sc;
+  const col = {ink:css('--ink'), ink2:css('--ink2'), line:css('--line'), geo:css('--geo'), geoline:css('--geoline'),
+               gtao:css('--gtao'), cortao:css('--cortao'), open:css('--open'), block:css('--block'), panel:css('--panel')};
+  // geometry
+  g.fillStyle = col.geo;
+  g.fillRect(0, Y(0), w, h-Y(0));
+  for(const b of scene.boxes) g.fillRect(X(b[0]), Y(b[3]), (b[1]-b[0])*sc, (b[3]-b[2])*sc);
+  g.strokeStyle = col.geoline; g.lineWidth = 1; g.setLineDash([3,3]);
+  g.beginPath(); g.moveTo(0,Y(0)); g.lineTo(w,Y(0));
+  for(const b of scene.boxes) g.rect(X(b[0]), Y(b[3]), (b[1]-b[0])*sc, (b[3]-b[2])*sc);
+  g.stroke(); g.setLineDash([]);
+  // visible surface
+  g.strokeStyle = col.ink; g.lineWidth = 2.5; g.lineCap = 'round';
+  g.beginPath();
+  for(let i=0;i<NPIX-1;i++){
+    const dx = db.px[i+1]-db.px[i], dy = db.py[i+1]-db.py[i];
+    if(dx*dx+dy*dy < 0.01){ g.moveTo(X(db.px[i]),Y(db.py[i])); g.lineTo(X(db.px[i+1]),Y(db.py[i+1])); }
+  }
+  g.stroke();
+  // camera arrow
+  const cx = cam.v[0] > 0 ? 34 : (cam.v[0] < 0 ? w-34 : w/2), cy = 22, L = 26;
+  g.strokeStyle = col.ink2; g.fillStyle = col.ink2; g.lineWidth = 1.5;
+  const ex = cx + cam.v[0]*L, ey = cy - cam.v[1]*L;
+  g.beginPath(); g.moveTo(cx,cy); g.lineTo(ex,ey); g.stroke();
+  const aa = Math.atan2(ey-cy, ex-cx);
+  g.beginPath(); g.moveTo(ex,ey); g.lineTo(ex-8*Math.cos(aa-0.4), ey-8*Math.sin(aa-0.4)); g.lineTo(ex-8*Math.cos(aa+0.4), ey-8*Math.sin(aa+0.4)); g.closePath(); g.fill();
+  g.font = '12px system-ui,sans-serif'; g.textBaseline = 'middle';
+  g.textAlign = cam.v[0] >= 0 ? 'left' : 'right';
+  g.fillText('视线方向', cx + (cam.v[0] >= 0 ? 34 : -34), 14);
+
+  const i = q.p, P = [db.px[i], db.py[i]], n = [db.nx[i], db.ny[i]], R = q.R;
+  const ref = aoRef(scene.segs, P, n, R);
+  const ringT = R*sc, ringM = R*sc - 9;
+  const pt = (a, rad) => [X(P[0]) + Math.cos(a)*rad, Y(P[1]) - Math.sin(a)*rad];
+  // radius
+  g.strokeStyle = col.line; g.lineWidth = 1;
+  g.beginPath(); g.arc(X(P[0]), Y(P[1]), ringT, 0, 2*Math.PI); g.stroke();
+
+  const rnd = rng(st.frame*977 + i);
+  if(st.mode === 'G'){
+    const r = aoGTAO(db, cam, i, R, q.N, rnd, true);
+    // visible wedge
+    g.fillStyle = col.gtao; g.globalAlpha = 0.16;
+    g.beginPath(); g.moveTo(X(P[0]),Y(P[1]));
+    for(let k=0;k<=40;k++){ const a = r.a0 + (r.a1-r.a0)*k/40; const p2 = pt(a, ringM-4); g.lineTo(p2[0],p2[1]); }
+    g.closePath(); g.fill(); g.globalAlpha = 1;
+    g.strokeStyle = col.gtao; g.lineWidth = 2;
+    for(const a of [r.a0, r.a1]){ const p2 = pt(a, ringM-4); g.beginPath(); g.moveTo(X(P[0]),Y(P[1])); g.lineTo(p2[0],p2[1]); g.stroke(); }
+    // method ring
+    const an = Math.atan2(n[1],n[0]);
+    arcRing(g, pt, an-HALF_PI, r.a0, ringM, col.block, 4);
+    arcRing(g, pt, r.a0, r.a1, ringM, col.open, 4);
+    arcRing(g, pt, r.a1, an+HALF_PI, ringM, col.block, 4);
+    for(const s of r.pts){ g.fillStyle = s[2] ? col.gtao : col.line; g.beginPath(); g.arc(X(s[0]),Y(s[1]),3.2,0,7); g.fill(); }
+  } else {
+    const r = aoCORTAO(db, cam, i, R, q.N, q.K, q.boost, rnd, true);
+    for(const o of r.occ){
+      if(o.cull){ g.fillStyle = col.line; g.beginPath(); g.arc(X(o.S[0]),Y(o.S[1]),3,0,7); g.fill(); continue; }
+      // cone
+      const half = Math.min(o.alpha, HALF_PI), rr = Math.min(o.dist*sc, ringM-4);
+      g.fillStyle = col.cortao; g.globalAlpha = 0.13;
+      g.beginPath(); g.moveTo(X(r.P[0]),Y(r.P[1]));
+      for(let k=0;k<=10;k++){ const a = o.ad - half + 2*half*k/10; g.lineTo(X(r.P[0])+Math.cos(a)*rr, Y(r.P[1])-Math.sin(a)*rr); }
+      g.closePath(); g.fill(); g.globalAlpha = 1;
+      // disk (segment facing P)
+      const tx = -Math.sin(o.ad), ty = Math.cos(o.ad);
+      g.strokeStyle = col.cortao; g.lineWidth = 3.5; g.lineCap = 'round';
+      if(o.back) g.setLineDash([2,5]);
+      g.beginPath(); g.moveTo(X(o.C[0]-tx*o.a), Y(o.C[1]-ty*o.a)); g.lineTo(X(o.C[0]+tx*o.a), Y(o.C[1]+ty*o.a)); g.stroke();
+      g.setLineDash([]);
+      g.fillStyle = col.cortao; g.beginPath(); g.arc(X(o.S[0]),Y(o.S[1]),2.6,0,7); g.fill();
+    }
+    for(let k=0;k<q.K;k++){
+      const p2 = pt(r.rayAng[k], ringM-4), blocked = r.bits[k];
+      g.strokeStyle = blocked ? col.block : col.open; g.lineWidth = blocked ? 1.2 : 1.6;
+      g.globalAlpha = blocked ? 0.55 : 0.9;
+      if(blocked) g.setLineDash([4,3]);
+      g.beginPath(); g.moveTo(X(r.P[0]),Y(r.P[1])); g.lineTo(p2[0],p2[1]); g.stroke();
+      g.setLineDash([]); g.globalAlpha = 1;
+      const p3 = pt(r.rayAng[k], ringM);
+      g.fillStyle = blocked ? col.block : col.open; g.beginPath(); g.arc(p3[0],p3[1],3.4,0,7); g.fill();
+    }
+  }
+  // truth ring
+  for(let k=0;k<REF_RAYS;k++) arcRing(g, pt, ref.ang[k], ref.ang[k+1], ringT, ref.vis[k] ? col.open : col.block, ref.vis[k] ? 3 : 5);
+  // P
+  g.fillStyle = col.panel; g.strokeStyle = col.ink; g.lineWidth = 2;
+  g.beginPath(); g.arc(X(P[0]),Y(P[1]),5.5,0,7); g.fill(); g.stroke();
+  g.fillStyle = col.ink; g.textAlign = 'left'; g.fillText('P', X(P[0])+9, Y(P[1])+13);
+
+  // readouts (temporal mean)
+  const seed = st.frame*977 + i;
+  const gm = st.avg ? meanGTAO(db, cam, i, R, q.N, 48) : aoGTAO(db, cam, i, R, q.N, rng(seed), false).ao;
+  const cm = st.avg ? meanCORTAO(db, cam, i, R, q.N, q.K, q.boost, 64) : aoCORTAO(db, cam, i, R, q.N, q.K, q.boost, rng(seed), false).ao;
+  $('vR').textContent = ref.ao.toFixed(2);
+  $('vG').textContent = gm.toFixed(2); $('vC').textContent = cm.toFixed(2);
+  $('dG').textContent = delta(gm-ref.ao); $('dC').textContent = delta(cm-ref.ao);
+  $('lgView').innerHTML = st.mode === 'G'
+    ? '<span><i class="sw" style="border-color:var(--open)"></i>外圈：真实可见方向</span><span><i class="sw" style="border-color:var(--block);border-top-width:5px"></i>外圈：真实被挡</span><span><i class="sw" style="border-color:var(--gtao)"></i>内圈与扇形：GTAO 认为可见的范围</span>'
+    : '<span><i class="sw" style="border-color:var(--open)"></i>外圈：真实可见方向</span><span><i class="sw" style="border-color:var(--block);border-top-width:5px"></i>外圈：真实被挡</span><span><i class="sw" style="border-color:var(--cortao);border-top-width:4px"></i>圆盘遮挡体（虚线为背面）</span><span><i class="sw dash" style="border-color:var(--block)"></i>被圆盘挡住的射线</span>';
+}
+function arcRing(g, pt, a0, a1, rad, color, lw){
+  if(a1 <= a0) return;
+  g.strokeStyle = color; g.lineWidth = lw; g.lineCap = 'butt';
+  const steps = Math.max(1, Math.ceil((a1-a0)/0.06));
+  g.beginPath();
+  for(let k=0;k<=steps;k++){ const p = pt(a0+(a1-a0)*k/steps, rad); if(k) g.lineTo(p[0],p[1]); else g.moveTo(p[0],p[1]); }
+  g.stroke();
+}
+function delta(d){ const a = Math.abs(d); if(a < 0.005) return '与参考一致'; return (d < 0 ? '偏暗 ' : '偏亮 ') + a.toFixed(2); }
+
+function drawPlot(){
+  ensureProfile();
+  const q = params();
+  const {g, w, h} = setup(plot, 0.42);
+  const m = {l:30, r:8, t:8, b:20};
+  const x0 = profile.xs[0], x1 = profile.xs[profile.xs.length-1];
+  const X = i => m.l + (i-x0)/(x1-x0)*(w-m.l-m.r), Y = v => m.t + (1-v)*(h-m.t-m.b);
+  const ink2 = css('--ink2'), line = css('--line');
+  g.font = '11.5px system-ui,sans-serif'; g.fillStyle = ink2; g.textAlign = 'right'; g.textBaseline = 'middle';
+  g.strokeStyle = line; g.lineWidth = 1;
+  for(const v of [0,0.5,1]){ g.beginPath(); g.moveTo(m.l,Y(v)); g.lineTo(w-m.r,Y(v)); g.stroke(); g.fillText(v.toFixed(1), m.l-6, Y(v)); }
+  g.textAlign = 'center'; g.textBaseline = 'top'; g.fillText('屏幕像素 →', (m.l+w-m.r)/2, h-m.b+5);
+  const series = [[profile.r, css('--ref'), [], 2], [profile.g, css('--gtao'), [7,4], 2], [profile.c, css('--cortao'), [2,3], 2.4]];
+  for(const [arr, color, dash, lw] of series){
+    g.strokeStyle = color; g.lineWidth = lw; g.setLineDash(dash); g.lineJoin = 'round';
+    g.beginPath();
+    for(let k=0;k<arr.length;k++){ const px = X(profile.xs[k]), py = Y(arr[k]); if(k) g.lineTo(px,py); else g.moveTo(px,py); }
+    g.stroke();
+  }
+  g.setLineDash([]);
+  if(q.p >= x0 && q.p <= x1){ g.strokeStyle = css('--ink'); g.lineWidth = 1; g.beginPath(); g.moveTo(X(q.p),m.t); g.lineTo(X(q.p),h-m.b); g.stroke(); g.fillStyle = css('--ink'); g.textBaseline = 'top'; g.textAlign = X(q.p) > w-40 ? 'right' : 'left'; g.fillText('P', X(q.p)+(X(q.p) > w-40 ? -4 : 4), m.t); }
+  $('plotNote').textContent = st.avg ? 'GTAO 和 CORTAO 的曲线是多帧抖动的平均值，相当于时域滤波收敛后的结果。' : 'GTAO 和 CORTAO 的曲线是单帧结果，每个像素各自抖动，没有经过任何滤波。';
+  $('err').textContent = '这一行的平均绝对误差' + (st.avg ? '' : '（单帧）') + '：GTAO ' + profile.eg.toFixed(3) + '，CORTAO ' + profile.ec.toFixed(3);
+}
+
+function labels(){
+  const q = params();
+  $('oT').textContent = (q.kind === 'plank' || q.kind === 'bars') ? q.thick.toFixed(2) : '不适用';
+  $('thick').disabled = !(q.kind === 'plank' || q.kind === 'bars');
+  $('oA').textContent = q.tilt + '°'; $('oR').textContent = q.R.toFixed(1);
+  $('oN').textContent = q.N; $('oK').textContent = q.K; $('oB').textContent = q.boost.toFixed(2);
+  $('oP').textContent = '像素 ' + q.p;
+}
+function refresh(geom){ if(geom) rebuild(); labels(); drawView(); drawPlot(); }
+
+function defaultP(){
+  ensureProfile();
+  let best = profile.xs[0], bd = -1;
+  for(let k=0;k<profile.xs.length;k++){
+    const d = Math.abs(profile.g[k]-profile.r[k]) + Math.abs(profile.c[k]-profile.r[k]);
+    if(d > bd){ bd = d; best = profile.xs[k]; }
+  }
+  $('p').value = best;
+}
+for(const id of ['thick','tilt','rad','ns','nk','boost']) $(id).addEventListener('input', () => refresh(true));
+$('p').addEventListener('input', () => { labels(); drawView(); drawPlot(); });
+$('scene').addEventListener('change', () => { rebuild(); defaultP(); refresh(false); });
+function setMode(m){ st.mode = m; $('mG').setAttribute('aria-pressed', m === 'G'); $('mC').setAttribute('aria-pressed', m === 'C'); drawView(); }
+$('mG').addEventListener('click', () => setMode('G'));
+$('mC').addEventListener('click', () => setMode('C'));
+$('avg').addEventListener('change', () => { st.avg = $('avg').checked; $('next').disabled = st.avg; drawView(); drawPlot(); });
+$('next').addEventListener('click', () => { st.frame++; drawView(); drawPlot(); });
+
+let dragging = false;
+function pick(e){
+  const r = view.getBoundingClientRect(), sc = r.width/(VX1-VX0);
+  const wx = VX0 + (e.clientX-r.left)/sc, wy = VY1 - (e.clientY-r.top)/sc;
+  let best = 0, bd = 1e9;
+  for(let i=0;i<NPIX;i++){ const d = (db.px[i]-wx)**2 + (db.py[i]-wy)**2; if(d < bd){ bd = d; best = i; } }
+  $('p').value = best; if(st.avg) st.frame++; labels(); drawView(); drawPlot();
+}
+view.addEventListener('pointerdown', e => { dragging = true; try{ view.setPointerCapture(e.pointerId); }catch(_){} pick(e); });
+view.addEventListener('pointermove', e => { if(dragging) pick(e); });
+view.addEventListener('pointerup', () => { dragging = false; });
+view.addEventListener('pointercancel', () => { dragging = false; });
+
+window.addEventListener('resize', () => { drawView(); drawPlot(); });
+if(window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { drawView(); drawPlot(); });
+rebuild(); defaultP(); refresh(false);
+})();
+</script>
+</body>
+</html>
